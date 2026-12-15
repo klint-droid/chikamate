@@ -1,0 +1,16 @@
+{
+  "name": "chikamate",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ChikaMate - 3D Open-World & Room-Based Social Chikahan Hangout",
+  "scripts": {
+    "dev": "concurrently -n SERVER,CLIENT -c cyan,magenta \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix server run build && npm --prefix client run build",
+    "install:all": "npm install && npm --prefix server install && npm --prefix client install"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}
