@@ -17,6 +17,7 @@ import {
   fetchRoomDirectory,
   joinPlaza,
   joinTambayanByCode,
+  wakeServer,
 } from '../../network/colyseusClient';
 import { useGameStore } from '../../store/useGameStore';
 import { WardrobeControls } from './WardrobeControls';
@@ -56,13 +57,16 @@ export const WelcomeScreen: React.FC = () => {
       setInviteCode(urlCode.toUpperCase());
     }
 
+    // Pre-warm Render server immediately while user is on the lobby screen
+    wakeServer();
+
     const loadStats = () => {
       fetchRoomDirectory().then((dir) => {
         setOnlineStats({ plaza: dir.plazaPlayers, rooms: dir.rooms.length });
       });
     };
     loadStats();
-    const timer = window.setInterval(loadStats, 8000);
+    const timer = window.setInterval(loadStats, 12000);
     return () => clearInterval(timer);
   }, []);
 

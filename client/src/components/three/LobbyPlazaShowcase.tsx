@@ -27,6 +27,8 @@ export const LobbyPlazaShowcase: React.FC = () => {
   const draggingRef = useRef<boolean>(false);
   const lastXRef = useRef<number>(0);
   const lookTargetRef = useRef<THREE.Vector3>(new THREE.Vector3(0.25, 1.2, 3.5));
+  const desiredCamRef = useRef<THREE.Vector3>(new THREE.Vector3());
+  const desiredLookRef = useRef<THREE.Vector3>(new THREE.Vector3());
 
   const isCustomizing = !isOnboarded || lobbyClosetOpen;
 
@@ -79,29 +81,24 @@ export const LobbyPlazaShowcase: React.FC = () => {
     }
 
     const isDesktop = window.innerWidth >= 1024;
-    let desiredCam: THREE.Vector3;
-    let desiredLook: THREE.Vector3;
 
     if (isCustomizing) {
       if (isDesktop) {
-        // Shift camera right so character (at x=0.9) sits cleanly on the open LEFT half of the screen
-        desiredCam = new THREE.Vector3(1.68, 1.34, 8.55);
-        desiredLook = new THREE.Vector3(1.62, 1.02, 5.9);
+        desiredCamRef.current.set(1.68, 1.34, 8.55);
+        desiredLookRef.current.set(1.62, 1.02, 5.9);
       } else {
-        // On mobile/tablet, wardrobe drawer sits at bottom — frame character in upper half
-        desiredCam = new THREE.Vector3(0.9, 1.18, 9.1);
-        desiredLook = new THREE.Vector3(0.9, 0.62, 5.9);
+        desiredCamRef.current.set(0.9, 1.18, 9.1);
+        desiredLookRef.current.set(0.9, 0.62, 5.9);
       }
     } else {
-      // Main Game Home Lobby: subtle cinematic sway framing hero character + Plaza fountain & portals
       const swayX = Math.sin(t * 0.35) * 0.32;
       const swayY = Math.cos(t * 0.28) * 0.06;
-      desiredCam = new THREE.Vector3(0.18 + swayX, 1.56 + swayY, 9.45);
-      desiredLook = new THREE.Vector3(0.25, 1.18, 3.6);
+      desiredCamRef.current.set(0.18 + swayX, 1.56 + swayY, 9.45);
+      desiredLookRef.current.set(0.25, 1.18, 3.6);
     }
 
-    camera.position.lerp(desiredCam, Math.min(1, delta * 5.5));
-    lookTargetRef.current.lerp(desiredLook, Math.min(1, delta * 5.5));
+    camera.position.lerp(desiredCamRef.current, Math.min(1, delta * 5.5));
+    lookTargetRef.current.lerp(desiredLookRef.current, Math.min(1, delta * 5.5));
     camera.lookAt(lookTargetRef.current);
     camera.updateMatrixWorld();
   });

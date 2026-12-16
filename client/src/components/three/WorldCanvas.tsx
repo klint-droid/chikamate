@@ -53,6 +53,7 @@ const SCENE_ATMOS: Record<
 
 export const WorldCanvas: React.FC = () => {
   const hasEnteredWorld = useGameStore((s) => s.hasEnteredWorld);
+  const loadingPhase = useGameStore((s) => s.loading.phase);
   const storeTheme = useGameStore((s) => s.theme);
   const players = useGameStore((s) => s.players);
   const sessionId = useGameStore((s) => s.sessionId);
@@ -70,11 +71,16 @@ export const WorldCanvas: React.FC = () => {
     [playerList]
   );
 
+  // Pause WebGL rendering while the opaque loading screen covers the viewport
+  const pauseCanvas = loadingPhase === 'loading';
+
   return (
     <div className="fixed inset-0 w-full h-full">
       <Canvas
         shadows
-        dpr={[1, 2]}
+        dpr={[1, 1.5]}
+        frameloop={pauseCanvas ? 'demand' : 'always'}
+        gl={{ powerPreference: 'high-performance', antialias: true }}
         camera={{ position: [0.18, 1.56, 9.45], fov: 48, near: 0.1, far: 140 }}
       >
         <color attach="background" args={[atmos.bg]} />
@@ -86,8 +92,8 @@ export const WorldCanvas: React.FC = () => {
           intensity={atmos.sunIntensity}
           color={atmos.sunColor}
           castShadow
-          shadow-mapSize-width={1024}
-          shadow-mapSize-height={1024}
+          shadow-mapSize-width={512}
+          shadow-mapSize-height={512}
         />
 
         {/* Active 3D World Theme */}

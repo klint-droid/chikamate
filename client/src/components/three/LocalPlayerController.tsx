@@ -53,6 +53,7 @@ export const LocalPlayerController: React.FC = () => {
   const lastSentSnapshotRef = useRef<string>('');
   const lastProximityCheckRef = useRef<number>(0);
   const initializedSessionRef = useRef<string>('');
+  const targetCamVecRef = useRef<THREE.Vector3>(new THREE.Vector3());
 
   const sessionId = useGameStore((s) => s.sessionId);
   const roomId = useGameStore((s) => s.roomId);
@@ -320,7 +321,8 @@ export const LocalPlayerController: React.FC = () => {
     const targetCamY = posRef.current.y + 1.45 + Math.sin(pitch) * camDist;
     const targetCamZ = posRef.current.z + Math.cos(yaw) * horizDist;
 
-    camera.position.lerp(new THREE.Vector3(targetCamX, targetCamY, targetCamZ), Math.min(1, delta * 12));
+    targetCamVecRef.current.set(targetCamX, targetCamY, targetCamZ);
+    camera.position.lerp(targetCamVecRef.current, Math.min(1, delta * 12));
     camera.lookAt(posRef.current.x, posRef.current.y + 1.25, posRef.current.z);
     camera.updateMatrixWorld();
 

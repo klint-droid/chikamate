@@ -15,16 +15,62 @@ import {
 import { spatialVoice } from '../audio/spatialVoice';
 import { useGameStore } from '../store/useGameStore';
 
-const WS_URL =
-  import.meta.env.VITE_COLYSEUS_URL ||
-  `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.hostname}:2567`;
+function normalizeUrl(raw: string | undefined): string {
+  return (raw || '').trim().replace(/\/+$/, '');
+}
 
-const API_BASE =
-  import.meta.env.VITE_API_URL ||
-  `${window.location.protocol}//${window.location.hostname}:2567`;
+function toWsUrl(url: string): string {
+  if (url.startsWith('https://')) return 'wss://' + url.slice('https://'.length);
+  if (url.startsWith('http://')) return 'ws://' + url.slice('http://'.length);
+  return url;
+}
+
+function toHttpUrl(url: string): string {
+  if (url.startsWith('wss://')) return 'https://' + url.slice('wss://'.length);
+  if (url.startsWith('ws://')) return 'http://' + url.slice('ws://'.length);
+  return url;
+}
+
+const rawWs = normalizeUrl(import.meta.env.VITE_COLYSEUS_URL);
+const rawApi = normalizeUrl(import.meta.env.VITE_API_URL);
+const isLocalHost =
+  window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+const missingProdEnv = !isLocalHost && !rawWs && !rawApi;
+
+const defaultWsProto = window.location.protocol === 'https:' ? 'wss' : 'ws';
+const defaultHost = `${window.location.hostname}:2567`;
+
+export const WS_URL = rawWs
+  ? toWsUrl(rawWs)
+  : rawApi
+  ? toWsUrl(rawApi)
+  : `${defaultWsProto}://${defaultHost}`;
+
+export const API_BASE = rawApi
+  ? toHttpUrl(rawApi)
+  : rawWs
+  ? toHttpUrl(rawWs)
+  : `${window.location.protocol}//${defaultHost}`;
 
 const client = new Client(WS_URL);
 let activeRoom: Room | null = null;
+let wakePromise: Promise<boolean> | null = null;
+
+/** Pre-warms sleeping servers (e.g. Render free tier) as soon as the app loads */
+export function wakeServer(): Promise<boolean> {
+  if (missingProdEnv) return Promise.resolve(false);
+  if (wakePromise) return wakePromise;
+  wakePromise = fetch(`${API_BASE}/api/health`)
+    .then((r) => r.ok)
+    .catch(() => false)
+    .finally(() => {
+      // Allow re-pinging later if needed
+      window.setTimeout(() => {
+        wakePromise = null;
+      }, 15000);
+    });
+  return wakePromise;
+}
 
 function extractPlayerData(raw: Record<string, unknown>, sessionId: string): PlayerData {
   return {
@@ -219,9 +265,21 @@ async function waitFor(check: () => boolean, timeoutMs: number): Promise<void> {
   }
 }
 
+function isNonRetryableError(err: unknown): boolean {
+  const anyErr = err as { code?: number; message?: string } | undefined;
+  const code = Number(anyErr?.code || 0);
+  const msg = String(anyErr?.message || '').toLowerCase();
+  // Don't retry explicit auth/PIN/not-found rejections
+  if (code === 401 || code === 403 || code === 404 || code === 4212) return true;
+  if (msg.includes('pin') || msg.includes('locked') || msg.includes('not found') || msg.includes('full')) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Wraps any room connection in the Roblox-style loading screen:
- * connect (4→45%) → room joined (55→82%) → character synced (88→97%) → 100% & fade out.
+ * connect (4→45%, with Render cold-start auto-retry) → room joined (55→82%) → character synced (88→97%) → 100% & fade out.
  */
 async function connectWithLoading(
   meta: { title: string; subtitle: string; theme: RoomTheme },
@@ -233,10 +291,46 @@ async function connectWithLoading(
   store.beginLoading(meta);
   store.setConnecting(true, null);
 
-  try {
-    const room = await connect();
+  if (missingProdEnv) {
+    const msg =
+      'Server URL is not set on this deployment. Add VITE_COLYSEUS_URL and VITE_API_URL in Vercel Environment Variables, then redeploy.';
+    store.setConnecting(false, msg);
+    store.failLoading(msg);
+    return false;
+  }
 
-    store.setLoadingStage(55, 82, `Loading ${THEME_META[meta.theme]?.title || 'world'}...`);
+  try {
+    let room: Room | null = null;
+    const maxAttempts = isLocalHost ? 2 : 4;
+    let lastErr: unknown = null;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        if (attempt > 1) {
+          store.setLoadingStage(
+            Math.min(40, 12 * attempt),
+            48,
+            isLocalHost
+              ? `Retrying local server (${attempt}/${maxAttempts})...`
+              : `☕ Waking up Render server (${attempt}/${maxAttempts})...`
+          );
+        }
+        room = await connect();
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (isNonRetryableError(err) || attempt === maxAttempts) {
+          throw err;
+        }
+        // Ping health endpoint & wait before retrying (gives Render time to finish booting)
+        fetch(`${API_BASE}/api/health`).catch(() => {});
+        await sleep(isLocalHost ? 900 : 3500 * attempt);
+      }
+    }
+
+    if (!room) throw lastErr || new Error(fallbackError);
+
+    store.setLoadingStage(58, 84, `Loading ${THEME_META[meta.theme]?.title || 'world'}...`);
     await bindRoomListeners(room);
 
     store.setProfile({ hasEnteredWorld: true });
@@ -245,21 +339,25 @@ async function connectWithLoading(
     store.setProfileModalOpen(false);
 
     // Wait until the server has synced our own character into the room state
-    await waitFor(() => Boolean(useGameStore.getState().players[room.sessionId]), 4000);
+    await waitFor(() => Boolean(useGameStore.getState().players[room!.sessionId]), 3000);
 
     const s = useGameStore.getState();
-    s.setLoadingStage(88, 97, 'Spawning your character...', {
+    s.setLoadingStage(90, 98, 'Spawning your character...', {
       title: s.roomName || meta.title,
       theme: s.theme || meta.theme,
       subtitle: s.hostName ? `Hosted by ${s.hostName}` : meta.subtitle,
     });
 
-    // Keep the loader on screen long enough to feel intentional (and hide the camera glide)
-    await sleep(Math.max(400, 1800 - (performance.now() - startedAt)));
+    // Keep the loader smooth & snappy (~0.9s minimum instead of sluggish 2s+ wait)
+    await sleep(Math.max(250, 900 - (performance.now() - startedAt)));
     useGameStore.getState().finishLoading();
     return true;
   } catch (err) {
-    const msg = err instanceof Error && err.message ? err.message : fallbackError;
+    const rawMsg = err instanceof Error && err.message ? err.message : fallbackError;
+    const msg =
+      isLocalHost && rawMsg.toLowerCase().includes('fetch')
+        ? `Unable to reach local server at ${API_BASE}. Make sure "npm run dev" is running.`
+        : `${rawMsg} (${WS_URL})`;
     store.setConnecting(false, msg);
     store.failLoading(msg);
     return false;

@@ -74,12 +74,12 @@ const TIPS = [
   '🖱️ Drag to orbit the camera, scroll to zoom in for close-up kwentuhan.',
 ];
 
-// Pre-computed floating sparkles so they don't jump between renders
-const PARTICLES = Array.from({ length: 22 }, (_, i) => ({
-  left: `${(i * 47) % 100}%`,
-  size: 3 + ((i * 7) % 6),
-  duration: `${9 + ((i * 13) % 9)}s`,
-  delay: `-${(i * 1.7) % 12}s`,
+// Lightweight floating sparkles (GPU-composited)
+const PARTICLES = Array.from({ length: 10 }, (_, i) => ({
+  left: `${(i * 47 + 7) % 100}%`,
+  size: 3 + ((i * 7) % 5),
+  duration: `${10 + ((i * 13) % 8)}s`,
+  delay: `-${(i * 1.9) % 12}s`,
 }));
 
 export const LoadingScreen: React.FC = () => {
@@ -174,11 +174,11 @@ export const LoadingScreen: React.FC = () => {
     return () => clearInterval(timer);
   }, [active]);
 
-  // When finished: hold at 100% briefly, then fade the whole screen out
+  // When finished: hold at 100% briefly, then fade the whole screen out snappily
   useEffect(() => {
     if (loading.phase !== 'done' || display < 99.9 || fading) return;
-    const t1 = window.setTimeout(() => setFading(true), 450);
-    const t2 = window.setTimeout(() => hideLoading(), 450 + 750);
+    const t1 = window.setTimeout(() => setFading(true), 220);
+    const t2 = window.setTimeout(() => hideLoading(), 220 + 500);
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);
@@ -199,31 +199,31 @@ export const LoadingScreen: React.FC = () => {
 
   return (
     <div
-      className={`fixed inset-0 z-[100] overflow-hidden bg-slate-950 text-white select-none transition-opacity duration-700 ${
+      className={`fixed inset-0 z-[100] overflow-hidden bg-slate-950 text-white select-none transition-opacity duration-500 will-change-opacity ${
         shown && !fading ? 'opacity-100' : 'opacity-0'
       } ${fading ? 'pointer-events-none' : ''}`}
     >
-      {/* Cross-fading animated scene backgrounds (Ken Burns zoom) */}
+      {/* Cross-fading animated scene backgrounds (GPU Ken Burns zoom) */}
       {slides.map((scene, i) => (
         <div
           key={scene.theme}
-          className={`absolute inset-0 transition-opacity duration-[1400ms] ease-in-out ${
+          className={`absolute inset-0 transition-opacity duration-1000 ease-in-out will-change-opacity ${
             i === slideIdx ? 'opacity-100' : 'opacity-0'
           }`}
         >
           <div
-            className={`absolute inset-0 bg-gradient-to-br ${scene.gradient} animate-kenburns`}
+            className={`absolute inset-0 bg-gradient-to-br ${scene.gradient} animate-kenburns will-change-transform`}
             style={{ animationDelay: `-${i * 3}s` }}
           >
-            {/* Giant hero silhouette */}
-            <div className="absolute right-[6%] top-1/2 -translate-y-1/2 text-[16rem] sm:text-[24rem] leading-none opacity-30 blur-[1px] drop-shadow-2xl">
+            {/* Giant hero silhouette (no expensive CSS blur during animation) */}
+            <div className="absolute right-[6%] top-1/2 -translate-y-1/2 text-[14rem] sm:text-[22rem] leading-none opacity-25">
               {scene.hero}
             </div>
             {/* Floating scene props */}
             {scene.deco.map((d, j) => (
               <div
                 key={j}
-                className={`absolute ${d.size} opacity-60 animate-bob`}
+                className={`absolute ${d.size} opacity-55 animate-bob will-change-transform`}
                 style={{ top: d.top, left: d.left, animationDelay: d.delay }}
               >
                 {d.emoji}
@@ -238,14 +238,13 @@ export const LoadingScreen: React.FC = () => {
         {PARTICLES.map((p, i) => (
           <span
             key={i}
-            className="absolute bottom-[-12px] rounded-full bg-amber-100/70 animate-drift"
+            className="absolute bottom-[-12px] rounded-full bg-amber-100/70 animate-drift will-change-transform"
             style={{
               left: p.left,
               width: p.size,
               height: p.size,
               animationDuration: p.duration,
               animationDelay: p.delay,
-              boxShadow: '0 0 10px rgba(254, 243, 199, 0.8)',
             }}
           />
         ))}

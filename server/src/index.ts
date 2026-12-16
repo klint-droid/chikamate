@@ -98,6 +98,6 @@ const gameServer = new Server({
 gameServer.define('plaza', ChikaRoom);
 gameServer.define('tambayan', ChikaRoom);
 
-httpServer.listen(PORT, () => {
-  console.log(`✨ ChikaMate Colyseus Server listening on ws://localhost:${PORT}`);
+gameServer.listen(PORT, '0.0.0.0').then(() => {
+  console.log(`✨ ChikaMate Colyseus Server listening on 0.0.0.0:${PORT}`);
 });
