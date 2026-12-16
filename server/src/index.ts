@@ -1,6 +1,7 @@
 import http from 'http';
 import express from 'express';
 import cors from 'cors';
+import Redis from 'ioredis';
 import { Server, matchMaker } from 'colyseus';
 import { WebSocketTransport } from '@colyseus/ws-transport';
 import { RedisPresence } from '@colyseus/redis-presence';
@@ -9,15 +10,90 @@ import { AccessToken } from 'livekit-server-sdk';
 import { ChikaRoom, PLAZA_MAX_CLIENTS } from './rooms/ChikaRoom';
 
 const PORT = Number(process.env.PORT) || 2567;
-const REDIS_URL = (process.env.REDIS_URL || '').trim();
+const RAW_REDIS_URL = (process.env.REDIS_URL || '').trim();
 const LIVEKIT_URL = (process.env.LIVEKIT_URL || '').trim().replace(/\/+$/, '');
 const LIVEKIT_API_KEY = (process.env.LIVEKIT_API_KEY || '').trim();
 const LIVEKIT_API_SECRET = (process.env.LIVEKIT_API_SECRET || '').trim();
-const LIVEKIT_ENABLED = Boolean(LIVEKIT_URL && LIVEKIT_API_KEY && LIVEKIT_API_SECRET);
+const LIVEKIT_ENABLED = Boolean(
+  LIVEKIT_URL &&
+    LIVEKIT_API_KEY &&
+    LIVEKIT_API_SECRET &&
+    !LIVEKIT_URL.includes('<') &&
+    !LIVEKIT_API_KEY.includes('<')
+);
+
+let redisActive = false;
+let redisStatusNote = 'disabled';
+
+/**
+ * Verifies REDIS_URL is reachable within 5s before handing it to Colyseus.
+ * Prevents ioredis infinite retry from hanging Render's port check during deploy.
+ */
+async function probeRedis(url: string): Promise<boolean> {
+  if (!url) return false;
+  if (url.includes('<') || url.includes('>')) {
+    redisStatusNote = 'ignored placeholder REDIS_URL';
+    console.warn('⚠️ REDIS_URL looks like a placeholder (<...>). Using LocalPresence instead.');
+    return false;
+  }
+
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean, note: string) => {
+      if (settled) return;
+      settled = true;
+      redisStatusNote = note;
+      try {
+        probe.disconnect();
+      } catch {
+        // Ignore cleanup error
+      }
+      resolve(ok);
+    };
+
+    const probe = new Redis(url, {
+      connectTimeout: 4500,
+      maxRetriesPerRequest: 1,
+      enableOfflineQueue: false,
+      retryStrategy: () => null,
+      lazyConnect: true,
+    });
+
+    const timer = setTimeout(() => {
+      console.warn('⚠️ Timed out connecting to REDIS_URL (5s). Falling back to LocalPresence.');
+      finish(false, 'timeout fallback to local');
+    }, 5000);
+
+    probe.on('error', (err) => {
+      clearTimeout(timer);
+      console.warn(`⚠️ REDIS_URL connection failed (${err.message}). Falling back to LocalPresence.`);
+      finish(false, `fallback: ${err.message}`);
+    });
+
+    probe
+      .connect()
+      .then(() => probe.ping())
+      .then(() => {
+        clearTimeout(timer);
+        finish(true, 'connected');
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(`⚠️ REDIS_URL ping failed (${msg}). Falling back to LocalPresence.`);
+        finish(false, `fallback: ${msg}`);
+      });
+  });
+}
 
 const app = express();
 app.use(cors());
 app.use(express.json());
+
+// Root friendly response (useful for Render default health probes)
+app.get('/', (_req, res) => {
+  res.json({ ok: true, service: 'chikamate-colyseus-server' });
+});
 
 // Health & scaling capability check
 app.get('/api/health', (_req, res) => {
@@ -25,7 +101,8 @@ app.get('/api/health', (_req, res) => {
     ok: true,
     service: 'chikamate-colyseus-server',
     scaling: {
-      redis: Boolean(REDIS_URL),
+      redis: redisActive,
+      redisStatus: redisStatusNote,
       livekit: LIVEKIT_ENABLED,
       plazaShardCap: PLAZA_MAX_CLIENTS,
     },
@@ -150,32 +227,42 @@ app.get('/api/rooms/by-code/:code', async (req, res) => {
   }
 });
 
-const httpServer = http.createServer(app);
+async function bootstrap() {
+  console.log(`🚀 Booting ChikaMate Colyseus Server (PORT=${PORT})...`);
 
-const serverOptions: ConstructorParameters<typeof Server>[0] = {
-  transport: new WebSocketTransport({
-    server: httpServer,
-  }),
-};
+  const httpServer = http.createServer(app);
+  const serverOptions: ConstructorParameters<typeof Server>[0] = {
+    transport: new WebSocketTransport({
+      server: httpServer,
+    }),
+  };
 
-// Enable Redis Presence & Matchmaker Driver when REDIS_URL is configured (multi-instance scaling)
-if (REDIS_URL) {
-  serverOptions.presence = new RedisPresence(REDIS_URL);
-  serverOptions.driver = new RedisDriver(REDIS_URL);
-}
+  if (RAW_REDIS_URL) {
+    console.log('🔍 Checking REDIS_URL connectivity...');
+    redisActive = await probeRedis(RAW_REDIS_URL);
+    if (redisActive) {
+      serverOptions.presence = new RedisPresence(RAW_REDIS_URL);
+      serverOptions.driver = new RedisDriver(RAW_REDIS_URL);
+    }
+  }
 
-const gameServer = new Server(serverOptions);
+  const gameServer = new Server(serverOptions);
+  gameServer.define('plaza', ChikaRoom);
+  gameServer.define('tambayan', ChikaRoom);
 
-gameServer.define('plaza', ChikaRoom);
-gameServer.define('tambayan', ChikaRoom);
+  await gameServer.listen(PORT);
 
-gameServer.listen(PORT, '0.0.0.0').then(() => {
-  console.log(`✨ ChikaMate Colyseus Server listening on 0.0.0.0:${PORT}`);
+  console.log(`✨ ChikaMate Colyseus Server listening on port ${PORT}`);
   console.log(
-    `   • Presence/Driver: ${REDIS_URL ? 'Redis (multi-instance ready)' : 'Local (set REDIS_URL for multi-instance)'}`
+    `   • Presence/Driver: ${redisActive ? 'Redis (multi-instance ready)' : `Local (${redisStatusNote})`}`
   );
   console.log(
     `   • Voice SFU: ${LIVEKIT_ENABLED ? `LiveKit (${LIVEKIT_URL})` : 'Built-in P2P fallback (set LIVEKIT_* for SFU)'}`
   );
   console.log(`   • Open Plaza Shard Cap: ${PLAZA_MAX_CLIENTS} players/shard`);
+}
+
+bootstrap().catch((err) => {
+  console.error('❌ Fatal error starting ChikaMate server:', err);
+  process.exit(1);
 });
