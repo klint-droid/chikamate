@@ -56,6 +56,11 @@ function sanitizeText(input: unknown, maxLen: number, fallback = ''): string {
   return trimmed ? trimmed.slice(0, maxLen) : fallback;
 }
 
+export const PLAZA_MAX_CLIENTS = Math.min(
+  Math.max(Number(process.env.PLAZA_MAX_CLIENTS) || 28, 10),
+  50
+);
+
 export class ChikaRoom extends Room<ChikaRoomState> {
   private roomPin: string = '';
   private isPlaza: boolean = false;
@@ -66,7 +71,7 @@ export class ChikaRoom extends Room<ChikaRoomState> {
     this.isPlaza = this.roomName === 'plaza';
 
     if (this.isPlaza) {
-      this.maxClients = 50;
+      this.maxClients = PLAZA_MAX_CLIENTS;
       this.state.roomName = 'ChikaMate Open Plaza';
       this.state.roomCode = 'PLAZA';
       this.state.theme = 'plaza';

@@ -137,7 +137,7 @@ async function bindRoomListeners(room: Room) {
     roomId: room.roomId,
   });
 
-  spatialVoice.attachRoom(room);
+  spatialVoice.attachRoom(room, API_BASE);
 
   type SchemaPlayer = Record<string, unknown> & {
     onChange?: (cb: () => void) => void;

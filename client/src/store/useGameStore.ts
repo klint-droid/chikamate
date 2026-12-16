@@ -124,6 +124,7 @@ interface GameStoreState extends ProfileCustomization {
   loading: LoadingState;
 
   // Voice Chat state
+  voiceMode: 'livekit' | 'p2p';
   micEnabled: boolean;
   isSpeaking: boolean;
   micLevel: number;
@@ -175,6 +176,7 @@ interface GameStoreState extends ProfileCustomization {
   failLoading: (message: string) => void;
   hideLoading: () => void;
   setVoiceState: (partial: {
+    voiceMode?: 'livekit' | 'p2p';
     micEnabled?: boolean;
     isSpeaking?: boolean;
     micLevel?: number;
@@ -283,6 +285,7 @@ export const useGameStore = create<GameStoreState>((set) => ({
     startedAt: 0,
   },
 
+  voiceMode: 'p2p',
   micEnabled: false,
   isSpeaking: false,
   micLevel: 0,

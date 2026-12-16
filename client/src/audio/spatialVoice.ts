@@ -1,16 +1,27 @@
-import { Room } from 'colyseus.js';
+import { Room as ColyseusRoom } from 'colyseus.js';
+import {
+  RemoteParticipant,
+  RemoteTrack,
+  RemoteTrackPublication,
+  Room as LiveKitRoom,
+  RoomEvent,
+  Track,
+} from 'livekit-client';
 import { livePositions, useGameStore } from '../store/useGameStore';
 
-interface PeerAudioNode {
-  pc: RTCPeerConnection;
-  transceiver: RTCRtpTransceiver | null;
+interface SpatialAudioPipe {
   audioEl: HTMLAudioElement;
-  pendingCandidates: RTCIceCandidateInit[];
-  signalChain: Promise<void>;
   sourceNode?: MediaStreamAudioSourceNode;
   gainNode?: GainNode;
   pannerNode?: PannerNode;
   stream?: MediaStream;
+}
+
+interface PeerAudioNode extends SpatialAudioPipe {
+  pc: RTCPeerConnection;
+  transceiver: RTCRtpTransceiver | null;
+  pendingCandidates: RTCIceCandidateInit[];
+  signalChain: Promise<void>;
 }
 
 const RTC_CONFIG: RTCConfiguration = {
@@ -21,9 +32,22 @@ const RTC_CONFIG: RTCConfiguration = {
 };
 
 class SpatialVoiceManager {
-  private room: Room | null = null;
+  private room: ColyseusRoom | null = null;
   private mySessionId: string = '';
+  private attachSeq = 0;
+
+  // Transport mode: 'pending' while checking LiveKit token, then 'livekit' (SFU) or 'p2p' (fallback)
+  private mode: 'pending' | 'livekit' | 'p2p' = 'pending';
+  private pendingPeerIds: Set<string> = new Set();
+
+  // LiveKit SFU state
+  private lkRoom: LiveKitRoom | null = null;
+  private lkPipes: Map<string, SpatialAudioPipe> = new Map();
+
+  // P2P WebRTC fallback state
   private peers: Map<string, PeerAudioNode> = new Map();
+
+  // Shared WebAudio spatial & VAD state
   private audioCtx: AudioContext | null = null;
   private localStream: MediaStream | null = null;
   private vadSource: MediaStreamAudioSourceNode | null = null;
@@ -33,13 +57,18 @@ class SpatialVoiceManager {
   private lastSpeakingSent = false;
   private gestureBound = false;
 
-  public attachRoom(room: Room) {
+  public attachRoom(room: ColyseusRoom, apiBase: string) {
     this.detachRoom(false);
+    const seq = ++this.attachSeq;
+
     this.room = room;
     this.mySessionId = room.sessionId;
+    this.mode = 'pending';
+    this.pendingPeerIds.clear();
 
     this.bindGlobalAudioUnlock();
 
+    // Always bind Colyseus rtc-signal listener so P2P fallback never misses signals
     room.onMessage(
       'rtc-signal',
       (msg: {
@@ -48,6 +77,7 @@ class SpatialVoiceManager {
         sdp?: RTCSessionDescriptionInit;
         candidate?: RTCIceCandidateInit;
       }) => {
+        if (this.mode === 'livekit') return;
         if (!msg?.fromSessionId || msg.fromSessionId === this.mySessionId) return;
         this.enqueueSignal(msg.fromSessionId, msg);
       }
@@ -56,22 +86,168 @@ class SpatialVoiceManager {
     if (!this.spatialInterval) {
       this.spatialInterval = window.setInterval(() => this.updateSpatialPositions(), 60);
     }
+
+    // Negotiate LiveKit SFU token from backend; seamlessly falls back to P2P if not configured
+    this.initVoiceTransport(room, apiBase, seq).catch(() => {
+      if (this.attachSeq !== seq) return;
+      this.activateP2PFallback();
+    });
+  }
+
+  private async initVoiceTransport(room: ColyseusRoom, apiBase: string, seq: number) {
+    const nickname = useGameStore.getState().nickname.trim() || 'ChikaMate';
+
+    let tokenData: { mode?: string; url?: string; token?: string } | null = null;
+    try {
+      const res = await fetch(`${apiBase}/api/livekit-token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomId: room.roomId,
+          sessionId: room.sessionId,
+          name: nickname,
+        }),
+      });
+      if (res.ok) {
+        tokenData = await res.json();
+      }
+    } catch {
+      tokenData = null;
+    }
+
+    if (this.attachSeq !== seq || this.room !== room) return;
+
+    if (tokenData?.mode === 'livekit' && tokenData.url && tokenData.token) {
+      try {
+        await this.connectLiveKit(tokenData.url, tokenData.token, seq);
+        return;
+      } catch (err) {
+        console.warn('[Voice] LiveKit connect failed, falling back to P2P:', err);
+      }
+    }
+
+    if (this.attachSeq !== seq || this.room !== room) return;
+    this.activateP2PFallback();
+  }
+
+  private async connectLiveKit(url: string, token: string, seq: number) {
+    const lkRoom = new LiveKitRoom({
+      adaptiveStream: false,
+      dynacast: false,
+      audioCaptureDefaults: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    });
+
+    lkRoom.on(
+      RoomEvent.TrackSubscribed,
+      (track: RemoteTrack, _pub: RemoteTrackPublication, participant: RemoteParticipant) => {
+        if (track.kind !== Track.Kind.Audio) return;
+        const stream =
+          track.mediaStream ||
+          (track.mediaStreamTrack ? new MediaStream([track.mediaStreamTrack]) : null);
+        if (!stream) return;
+        this.attachLiveKitRemoteAudio(participant.identity, stream);
+      }
+    );
+
+    lkRoom.on(
+      RoomEvent.TrackUnsubscribed,
+      (track: RemoteTrack, _pub: RemoteTrackPublication, participant: RemoteParticipant) => {
+        if (track.kind !== Track.Kind.Audio) return;
+        this.cleanupLiveKitPipe(participant.identity);
+      }
+    );
+
+    lkRoom.on(RoomEvent.ParticipantDisconnected, (participant: RemoteParticipant) => {
+      this.cleanupLiveKitPipe(participant.identity);
+    });
+
+    lkRoom.on(RoomEvent.Disconnected, () => {
+      this.lkPipes.forEach((pipe) => this.disposeAudioPipe(pipe));
+      this.lkPipes.clear();
+      this.syncConnectedPeerList();
+    });
+
+    await lkRoom.connect(url, token);
+
+    if (this.attachSeq !== seq) {
+      await lkRoom.disconnect().catch(() => {});
+      return;
+    }
+
+    this.lkRoom = lkRoom;
+    this.mode = 'livekit';
+    this.pendingPeerIds.clear();
+    useGameStore.getState().setVoiceState({ voiceMode: 'livekit' });
+
+    // Attach any already-subscribed remote audio tracks
+    lkRoom.remoteParticipants.forEach((participant) => {
+      participant.audioTrackPublications.forEach((pub) => {
+        const track = pub.audioTrack;
+        if (track?.mediaStreamTrack) {
+          this.attachLiveKitRemoteAudio(
+            participant.identity,
+            track.mediaStream || new MediaStream([track.mediaStreamTrack])
+          );
+        }
+      });
+    });
+
+    // Preserve active mic if user switched rooms while unmuted
+    if (useGameStore.getState().micEnabled) {
+      await this.enableMic();
+    }
+
+    this.syncConnectedPeerList();
+  }
+
+  private activateP2PFallback() {
+    this.mode = 'p2p';
+    useGameStore.getState().setVoiceState({ voiceMode: 'p2p' });
+
+    const queued = Array.from(this.pendingPeerIds);
+    this.pendingPeerIds.clear();
+    for (const peerId of queued) {
+      this.connectP2PPeer(peerId);
+    }
+  }
+
+  private attachLiveKitRemoteAudio(peerSessionId: string, stream: MediaStream) {
+    if (!peerSessionId || peerSessionId === this.mySessionId) return;
+    let pipe = this.lkPipes.get(peerSessionId);
+    if (!pipe) {
+      pipe = { audioEl: this.createHiddenAudioEl() };
+      this.lkPipes.set(peerSessionId, pipe);
+    }
+    this.attachSpatialPipeline(pipe, stream);
+    this.syncConnectedPeerList();
+  }
+
+  private cleanupLiveKitPipe(peerSessionId: string) {
+    const pipe = this.lkPipes.get(peerSessionId);
+    if (!pipe) return;
+    this.disposeAudioPipe(pipe);
+    this.lkPipes.delete(peerSessionId);
+    this.syncConnectedPeerList();
   }
 
   private bindGlobalAudioUnlock() {
     if (this.gestureBound) return;
     this.gestureBound = true;
 
-    // Persistent lightweight unlock so even muted listeners unlock incoming WebAudio on any click/key
     const unlock = () => {
       const ctx = this.ensureAudioContext();
       if (ctx.state === 'suspended') {
         ctx.resume().catch(() => {});
       }
+      this.lkPipes.forEach((pipe) => {
+        if (pipe.stream && pipe.audioEl.paused) pipe.audioEl.play().catch(() => {});
+      });
       this.peers.forEach((peer) => {
-        if (peer.stream && peer.audioEl.paused) {
-          peer.audioEl.play().catch(() => {});
-        }
+        if (peer.stream && peer.audioEl.paused) peer.audioEl.play().catch(() => {});
       });
     };
 
@@ -80,10 +256,22 @@ class SpatialVoiceManager {
   }
 
   public detachRoom(stopMic = false) {
-    this.peers.forEach((peer) => this.cleanupPeer(peer));
+    this.attachSeq++;
+    this.pendingPeerIds.clear();
+
+    if (this.lkRoom) {
+      this.lkRoom.disconnect().catch(() => {});
+      this.lkRoom = null;
+    }
+    this.lkPipes.forEach((pipe) => this.disposeAudioPipe(pipe));
+    this.lkPipes.clear();
+
+    this.peers.forEach((peer) => this.cleanupP2PPeer(peer));
     this.peers.clear();
+
     this.room = null;
     this.mySessionId = '';
+    this.mode = 'pending';
     useGameStore.getState().setVoiceState({ connectedVoicePeers: [] });
 
     if (stopMic) {
@@ -97,9 +285,18 @@ class SpatialVoiceManager {
 
   public onPeerPresent(peerSessionId: string) {
     if (!this.room || !peerSessionId || peerSessionId === this.mySessionId) return;
+    if (this.mode === 'livekit') return;
+    if (this.mode === 'pending') {
+      this.pendingPeerIds.add(peerSessionId);
+      return;
+    }
+    this.connectP2PPeer(peerSessionId);
+  }
+
+  private connectP2PPeer(peerSessionId: string) {
+    if (!this.room || !peerSessionId || peerSessionId === this.mySessionId) return;
     if (this.peers.has(peerSessionId)) return;
 
-    // Deterministic initiator prevents WebRTC offer collisions ("glare")
     const isInitiator = this.mySessionId < peerSessionId;
     const peerNode = this.createPeerNode(peerSessionId, isInitiator);
     this.peers.set(peerSessionId, peerNode);
@@ -114,9 +311,12 @@ class SpatialVoiceManager {
   }
 
   public onPeerLeft(peerSessionId: string) {
+    this.pendingPeerIds.delete(peerSessionId);
+    this.cleanupLiveKitPipe(peerSessionId);
+
     const peer = this.peers.get(peerSessionId);
     if (peer) {
-      this.cleanupPeer(peer);
+      this.cleanupP2PPeer(peer);
       this.peers.delete(peerSessionId);
       this.syncConnectedPeerList();
     }
@@ -138,7 +338,8 @@ class SpatialVoiceManager {
           micEnabled: false,
           isSpeaking: false,
           micLevel: 0,
-          micError: 'Browser blocks mic on insecure HTTP IPs. Open via http://localhost:5173 or HTTPS.',
+          micError:
+            'Browser blocks mic on insecure HTTP IPs. Open via http://localhost:5173 or HTTPS.',
         });
         return;
       }
@@ -148,30 +349,37 @@ class SpatialVoiceManager {
         await ctx.resume();
       }
 
-      if (!this.localStream) {
-        this.localStream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-          video: false,
-        });
-      }
-
-      const audioTrack = this.localStream.getAudioTracks()[0] || null;
-      if (audioTrack) {
-        audioTrack.enabled = true;
-      }
-
-      // Seamlessly attach track to all existing transceivers without SDP renegotiation
-      this.peers.forEach((peer) => {
-        if (peer.transceiver?.sender && audioTrack) {
-          peer.transceiver.sender.replaceTrack(audioTrack).catch(() => {});
+      if (this.mode === 'livekit' && this.lkRoom) {
+        await this.lkRoom.localParticipant.setMicrophoneEnabled(true);
+        const pub = this.lkRoom.localParticipant.getTrackPublication(Track.Source.Microphone);
+        const mediaTrack = pub?.track?.mediaStreamTrack;
+        if (mediaTrack) {
+          this.startVoiceActivityDetector(new MediaStream([mediaTrack]));
         }
-      });
+      } else {
+        if (!this.localStream) {
+          this.localStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+            video: false,
+          });
+        }
 
-      this.startVoiceActivityDetector();
+        const audioTrack = this.localStream.getAudioTracks()[0] || null;
+        if (audioTrack) audioTrack.enabled = true;
+
+        this.peers.forEach((peer) => {
+          if (peer.transceiver?.sender && audioTrack) {
+            peer.transceiver.sender.replaceTrack(audioTrack).catch(() => {});
+          }
+        });
+
+        this.startVoiceActivityDetector(this.localStream);
+      }
+
       useGameStore.getState().setVoiceState({ micEnabled: true, micError: null });
       this.room?.send('mic-state', { micEnabled: true, isSpeaking: false });
     } catch (err) {
@@ -196,10 +404,14 @@ class SpatialVoiceManager {
     try {
       this.vadSource?.disconnect();
     } catch {
-      // Ignore disconnect errors
+      // Ignore
     }
     this.vadSource = null;
     this.vadAnalyser = null;
+
+    if (this.lkRoom) {
+      this.lkRoom.localParticipant.setMicrophoneEnabled(false).catch(() => {});
+    }
 
     if (this.localStream) {
       this.localStream.getTracks().forEach((t) => t.stop());
@@ -229,16 +441,19 @@ class SpatialVoiceManager {
     return this.audioCtx;
   }
 
-  private createPeerNode(peerSessionId: string, createTransceiver: boolean): PeerAudioNode {
-    const pc = new RTCPeerConnection(RTC_CONFIG);
-
-    // Muted hidden HTMLAudioElement wakes up Chromium's WebRTC decoder when routing to WebAudio
+  private createHiddenAudioEl(): HTMLAudioElement {
     const audioEl = document.createElement('audio');
     audioEl.autoplay = true;
     audioEl.muted = true;
     audioEl.style.display = 'none';
     audioEl.setAttribute('playsinline', 'true');
     document.body.appendChild(audioEl);
+    return audioEl;
+  }
+
+  private createPeerNode(peerSessionId: string, createTransceiver: boolean): PeerAudioNode {
+    const pc = new RTCPeerConnection(RTC_CONFIG);
+    const audioEl = this.createHiddenAudioEl();
 
     let transceiver: RTCRtpTransceiver | null = null;
     const currentTrack = this.localStream?.getAudioTracks()[0] || null;
@@ -267,13 +482,8 @@ class SpatialVoiceManager {
       }
     };
 
-    pc.onconnectionstatechange = () => {
-      this.syncConnectedPeerList();
-    };
-
-    pc.oniceconnectionstatechange = () => {
-      this.syncConnectedPeerList();
-    };
+    pc.onconnectionstatechange = () => this.syncConnectedPeerList();
+    pc.oniceconnectionstatechange = () => this.syncConnectedPeerList();
 
     pc.ontrack = (ev) => {
       const stream = ev.streams?.[0] || new MediaStream([ev.track]);
@@ -308,7 +518,6 @@ class SpatialVoiceManager {
       this.peers.set(fromSessionId, peerNode);
     }
 
-    // Serialize SDP and ICE operations per peer so fast localhost ICE candidates never race SDP!
     peerNode.signalChain = peerNode.signalChain
       .then(() => this.handleSignal(fromSessionId, peerNode!, msg))
       .catch((err) => {
@@ -377,19 +586,19 @@ class SpatialVoiceManager {
     }
   }
 
-  private attachSpatialPipeline(peerNode: PeerAudioNode, stream: MediaStream) {
+  private attachSpatialPipeline(pipe: SpatialAudioPipe, stream: MediaStream) {
     const ctx = this.ensureAudioContext();
     if (ctx.state === 'suspended') {
       ctx.resume().catch(() => {});
     }
 
-    peerNode.stream = stream;
-    peerNode.audioEl.srcObject = stream;
-    peerNode.audioEl.play().catch(() => {});
+    pipe.stream = stream;
+    pipe.audioEl.srcObject = stream;
+    pipe.audioEl.play().catch(() => {});
 
-    peerNode.sourceNode?.disconnect();
-    peerNode.gainNode?.disconnect();
-    peerNode.pannerNode?.disconnect();
+    pipe.sourceNode?.disconnect();
+    pipe.gainNode?.disconnect();
+    pipe.pannerNode?.disconnect();
 
     const source = ctx.createMediaStreamSource(stream);
     const gain = ctx.createGain();
@@ -407,9 +616,9 @@ class SpatialVoiceManager {
     gain.connect(panner);
     panner.connect(ctx.destination);
 
-    peerNode.sourceNode = source;
-    peerNode.gainNode = gain;
-    peerNode.pannerNode = panner;
+    pipe.sourceNode = source;
+    pipe.gainNode = gain;
+    pipe.pannerNode = panner;
   }
 
   private updateSpatialPositions() {
@@ -442,17 +651,20 @@ class SpatialVoiceManager {
     const me = storePlayers[this.mySessionId];
     const myTable = me?.tableGroup || '';
 
-    this.peers.forEach((peerNode, peerId) => {
-      if (!peerNode.pannerNode || !peerNode.gainNode) return;
+    const activePipes: Map<string, SpatialAudioPipe> =
+      this.mode === 'livekit' ? this.lkPipes : this.peers;
+
+    activePipes.forEach((pipe, peerId) => {
+      if (!pipe.pannerNode || !pipe.gainNode) return;
       const pPos = livePositions[peerId];
       if (!pPos) return;
 
-      if (peerNode.pannerNode.positionX) {
-        peerNode.pannerNode.positionX.value = pPos.x;
-        peerNode.pannerNode.positionY.value = pPos.y + 1.4;
-        peerNode.pannerNode.positionZ.value = pPos.z;
+      if (pipe.pannerNode.positionX) {
+        pipe.pannerNode.positionX.value = pPos.x;
+        pipe.pannerNode.positionY.value = pPos.y + 1.4;
+        pipe.pannerNode.positionZ.value = pPos.z;
       } else {
-        peerNode.pannerNode.setPosition(pPos.x, pPos.y + 1.4, pPos.z);
+        pipe.pannerNode.setPosition(pPos.x, pPos.y + 1.4, pPos.z);
       }
 
       const peerPlayer = storePlayers[peerId];
@@ -460,21 +672,20 @@ class SpatialVoiceManager {
 
       if (myTable) {
         if (peerTable === myTable) {
-          peerNode.pannerNode.refDistance = 12.0;
-          peerNode.gainNode.gain.value = 1.15;
+          pipe.pannerNode.refDistance = 12.0;
+          pipe.gainNode.gain.value = 1.15;
         } else {
-          peerNode.pannerNode.refDistance = 2.0;
-          peerNode.gainNode.gain.value = 0.2;
+          pipe.pannerNode.refDistance = 2.0;
+          pipe.gainNode.gain.value = 0.2;
         }
       } else {
-        peerNode.pannerNode.refDistance = 3.2;
-        peerNode.gainNode.gain.value = 1.0;
+        pipe.pannerNode.refDistance = 3.2;
+        pipe.gainNode.gain.value = 1.0;
       }
     });
   }
 
-  private startVoiceActivityDetector() {
-    if (!this.localStream) return;
+  private startVoiceActivityDetector(stream: MediaStream) {
     const ctx = this.ensureAudioContext();
 
     try {
@@ -483,7 +694,7 @@ class SpatialVoiceManager {
       // Ignore
     }
 
-    const src = ctx.createMediaStreamSource(this.localStream);
+    const src = ctx.createMediaStreamSource(stream);
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 512;
     src.connect(analyser);
@@ -497,7 +708,6 @@ class SpatialVoiceManager {
       if (!this.vadAnalyser) return;
       this.vadAnalyser.getByteTimeDomainData(waveform);
 
-      // Compute RMS amplitude from time-domain waveform (sensitive to normal speech)
       let sumSquares = 0;
       for (let i = 0; i < waveform.length; i++) {
         const norm = (waveform[i] - 128) / 128;
@@ -517,6 +727,12 @@ class SpatialVoiceManager {
   }
 
   private syncConnectedPeerList() {
+    if (this.mode === 'livekit' && this.lkRoom) {
+      const ids = Array.from(this.lkRoom.remoteParticipants.keys());
+      useGameStore.getState().setVoiceState({ connectedVoicePeers: ids });
+      return;
+    }
+
     const active: string[] = [];
     this.peers.forEach((node, id) => {
       if (
@@ -530,16 +746,24 @@ class SpatialVoiceManager {
     useGameStore.getState().setVoiceState({ connectedVoicePeers: active });
   }
 
-  private cleanupPeer(peer: PeerAudioNode) {
+  private disposeAudioPipe(pipe: SpatialAudioPipe) {
     try {
-      peer.sourceNode?.disconnect();
-      peer.gainNode?.disconnect();
-      peer.pannerNode?.disconnect();
-      peer.audioEl.srcObject = null;
-      peer.audioEl.remove();
-      peer.pc.close();
+      pipe.sourceNode?.disconnect();
+      pipe.gainNode?.disconnect();
+      pipe.pannerNode?.disconnect();
+      pipe.audioEl.srcObject = null;
+      pipe.audioEl.remove();
     } catch {
       // Ignore cleanup errors
+    }
+  }
+
+  private cleanupP2PPeer(peer: PeerAudioNode) {
+    this.disposeAudioPipe(peer);
+    try {
+      peer.pc.close();
+    } catch {
+      // Ignore
     }
   }
 }
