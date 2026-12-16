@@ -28,6 +28,21 @@ export const networkTargets: Record<
   { x: number; y: number; z: number; rotY: number; anim: 'idle' | 'walk' | 'sit' }
 > = {};
 
+export type LoadingPhase = 'hidden' | 'loading' | 'done' | 'error';
+
+export interface LoadingState {
+  id: number;
+  phase: LoadingPhase;
+  target: number; // confirmed progress %
+  cap: number; // progress may creep toward this while waiting on the network
+  status: string;
+  title: string;
+  subtitle: string;
+  theme: RoomTheme;
+  error: string | null;
+  startedAt: number;
+}
+
 export interface ProfileCustomization {
   nickname: string;
   avatarColor: string;
@@ -105,6 +120,9 @@ interface GameStoreState extends ProfileCustomization {
   // Touch / Virtual Joystick input (-1..1)
   joystick: { x: number; y: number };
 
+  // Loading screen
+  loading: LoadingState;
+
   // Voice Chat state
   micEnabled: boolean;
   isSpeaking: boolean;
@@ -146,6 +164,16 @@ interface GameStoreState extends ProfileCustomization {
   closeRoomModal: () => void;
   setProfileModalOpen: (open: boolean) => void;
   setJoystick: (x: number, y: number) => void;
+  beginLoading: (meta: { title: string; subtitle: string; theme: RoomTheme }) => void;
+  setLoadingStage: (
+    target: number,
+    cap: number,
+    status: string,
+    meta?: { title?: string; subtitle?: string; theme?: RoomTheme }
+  ) => void;
+  finishLoading: () => void;
+  failLoading: (message: string) => void;
+  hideLoading: () => void;
   setVoiceState: (partial: {
     micEnabled?: boolean;
     isSpeaking?: boolean;
@@ -241,6 +269,19 @@ export const useGameStore = create<GameStoreState>((set) => ({
   profileModalOpen: false,
 
   joystick: { x: 0, y: 0 },
+
+  loading: {
+    id: 0,
+    phase: 'hidden',
+    target: 0,
+    cap: 0,
+    status: '',
+    title: '',
+    subtitle: '',
+    theme: 'plaza',
+    error: null,
+    startedAt: 0,
+  },
 
   micEnabled: false,
   isSpeaking: false,
@@ -376,6 +417,46 @@ export const useGameStore = create<GameStoreState>((set) => ({
     })),
 
   setJoystick: (x, y) => set({ joystick: { x, y } }),
+
+  beginLoading: (meta) =>
+    set((state) => ({
+      loading: {
+        id: state.loading.id + 1,
+        phase: 'loading',
+        target: 4,
+        cap: 45,
+        status: 'Connecting to ChikaMate server...',
+        title: meta.title,
+        subtitle: meta.subtitle,
+        theme: meta.theme,
+        error: null,
+        startedAt: performance.now(),
+      },
+    })),
+
+  setLoadingStage: (target, cap, status, meta) =>
+    set((state) => ({
+      loading: {
+        ...state.loading,
+        target,
+        cap,
+        status,
+        ...(meta || {}),
+      },
+    })),
+
+  finishLoading: () =>
+    set((state) => ({
+      loading: { ...state.loading, phase: 'done', target: 100, cap: 100, status: 'Ready!' },
+    })),
+
+  failLoading: (message) =>
+    set((state) => ({
+      loading: { ...state.loading, phase: 'error', error: message },
+    })),
+
+  hideLoading: () =>
+    set((state) => ({ loading: { ...state.loading, phase: 'hidden' } })),
 
   setVoiceState: (partial) => set((state) => ({ ...state, ...partial })),
 }));

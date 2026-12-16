@@ -101,7 +101,11 @@ export const RoomModal: React.FC = () => {
       setPromptPinValue('');
       return;
     }
-    const ok = await joinTambayanById(room.roomId, promptPinValue);
+    const ok = await joinTambayanById(room.roomId, promptPinValue, {
+      roomName: room.roomName,
+      hostName: room.hostName,
+      theme: room.theme,
+    });
     if (!ok) {
       setLocalError(useGameStore.getState().connectionError || 'Unable to join room.');
     }

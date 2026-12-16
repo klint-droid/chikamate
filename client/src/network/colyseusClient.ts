@@ -9,6 +9,7 @@ import {
   RoomDirectoryItem,
   RoomTheme,
   SeatDefinition,
+  THEME_META,
   TopStyle,
 } from '../types';
 import { spatialVoice } from '../audio/spatialVoice';
@@ -209,21 +210,68 @@ async function bindRoomListeners(room: Room) {
   });
 }
 
-export async function joinPlaza(): Promise<boolean> {
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+async function waitFor(check: () => boolean, timeoutMs: number): Promise<void> {
+  const start = performance.now();
+  while (!check() && performance.now() - start < timeoutMs) {
+    await sleep(50);
+  }
+}
+
+/**
+ * Wraps any room connection in the Roblox-style loading screen:
+ * connect (4→45%) → room joined (55→82%) → character synced (88→97%) → 100% & fade out.
+ */
+async function connectWithLoading(
+  meta: { title: string; subtitle: string; theme: RoomTheme },
+  connect: () => Promise<Room>,
+  fallbackError: string
+): Promise<boolean> {
   const store = useGameStore.getState();
+  const startedAt = performance.now();
+  store.beginLoading(meta);
   store.setConnecting(true, null);
+
   try {
-    const room = await client.joinOrCreate('plaza', getProfilePayload());
+    const room = await connect();
+
+    store.setLoadingStage(55, 82, `Loading ${THEME_META[meta.theme]?.title || 'world'}...`);
     await bindRoomListeners(room);
+
     store.setProfile({ hasEnteredWorld: true });
     store.setConnecting(false, null);
     store.closeRoomModal();
+    store.setProfileModalOpen(false);
+
+    // Wait until the server has synced our own character into the room state
+    await waitFor(() => Boolean(useGameStore.getState().players[room.sessionId]), 4000);
+
+    const s = useGameStore.getState();
+    s.setLoadingStage(88, 97, 'Spawning your character...', {
+      title: s.roomName || meta.title,
+      theme: s.theme || meta.theme,
+      subtitle: s.hostName ? `Hosted by ${s.hostName}` : meta.subtitle,
+    });
+
+    // Keep the loader on screen long enough to feel intentional (and hide the camera glide)
+    await sleep(Math.max(400, 1800 - (performance.now() - startedAt)));
+    useGameStore.getState().finishLoading();
     return true;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Unable to connect to ChikaMate server';
+    const msg = err instanceof Error && err.message ? err.message : fallbackError;
     store.setConnecting(false, msg);
+    store.failLoading(msg);
     return false;
   }
+}
+
+export async function joinPlaza(): Promise<boolean> {
+  return connectWithLoading(
+    { title: 'ChikaMate Open Plaza', subtitle: 'Public Town Hub', theme: 'plaza' },
+    () => client.joinOrCreate('plaza', getProfilePayload()),
+    'Unable to connect to ChikaMate server'
+  );
 }
 
 export async function createTambayanRoom(opts: {
@@ -233,43 +281,31 @@ export async function createTambayanRoom(opts: {
   pin?: string;
   maxClients?: number;
 }): Promise<boolean> {
-  const store = useGameStore.getState();
-  store.setConnecting(true, null);
-  try {
-    const room = await client.create('tambayan', {
-      ...getProfilePayload(),
-      ...opts,
-    });
-    await bindRoomListeners(room);
-    store.setProfile({ hasEnteredWorld: true });
-    store.setConnecting(false, null);
-    store.closeRoomModal();
-    return true;
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to create Tambayan room';
-    store.setConnecting(false, msg);
-    return false;
-  }
+  return connectWithLoading(
+    {
+      title: opts.roomName,
+      subtitle: `Hosted by ${useGameStore.getState().nickname.trim() || 'you'}`,
+      theme: opts.theme,
+    },
+    () => client.create('tambayan', { ...getProfilePayload(), ...opts }),
+    'Failed to create Tambayan room'
+  );
 }
 
-export async function joinTambayanById(roomId: string, pin = ''): Promise<boolean> {
-  const store = useGameStore.getState();
-  store.setConnecting(true, null);
-  try {
-    const room = await client.joinById(roomId, {
-      ...getProfilePayload(),
-      pin,
-    });
-    await bindRoomListeners(room);
-    store.setProfile({ hasEnteredWorld: true });
-    store.setConnecting(false, null);
-    store.closeRoomModal();
-    return true;
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Unable to join room';
-    store.setConnecting(false, msg);
-    return false;
-  }
+export async function joinTambayanById(
+  roomId: string,
+  pin = '',
+  meta?: { roomName?: string; hostName?: string; theme?: RoomTheme }
+): Promise<boolean> {
+  return connectWithLoading(
+    {
+      title: meta?.roomName || 'Tambayan Room',
+      subtitle: meta?.hostName ? `Hosted by ${meta.hostName}` : 'Joining your barkada...',
+      theme: meta?.theme || 'tambayan',
+    },
+    () => client.joinById(roomId, { ...getProfilePayload(), pin }),
+    'Unable to join room'
+  );
 }
 
 export async function joinTambayanByCode(
@@ -299,7 +335,11 @@ export async function joinTambayanByCode(
       };
     }
 
-    const ok = await joinTambayanById(data.roomId, pin);
+    const ok = await joinTambayanById(data.roomId, pin, {
+      roomName: data.roomName,
+      hostName: data.hostName,
+      theme: data.theme,
+    });
     if (!ok) {
       return {
         ok: false,

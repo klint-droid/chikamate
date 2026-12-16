@@ -1,6 +1,7 @@
 import React from 'react';
 import { WorldCanvas } from './components/three/WorldCanvas';
 import { HUD } from './components/ui/HUD';
+import { LoadingScreen } from './components/ui/LoadingScreen';
 import { MobileJoystick } from './components/ui/MobileJoystick';
 import { ProfileWardrobeModal } from './components/ui/ProfileWardrobeModal';
 import { RoomModal } from './components/ui/RoomModal';
@@ -27,6 +28,9 @@ export const App: React.FC = () => {
 
       {/* Room Directory / Creator / Code Modal works from both the Start Lobby and In-Game! */}
       <RoomModal />
+
+      {/* Roblox-style loading screen sits above everything while joining a world */}
+      <LoadingScreen />
     </div>
   );
 };
