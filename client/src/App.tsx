@@ -3,6 +3,7 @@ import { WorldCanvas } from './components/three/WorldCanvas';
 import { HUD } from './components/ui/HUD';
 import { LoadingScreen } from './components/ui/LoadingScreen';
 import { MobileJoystick } from './components/ui/MobileJoystick';
+import { PhotoboothModal } from './components/ui/PhotoboothModal';
 import { ProfileWardrobeModal } from './components/ui/ProfileWardrobeModal';
 import { RoomModal } from './components/ui/RoomModal';
 import { WelcomeScreen } from './components/ui/WelcomeScreen';
@@ -10,6 +11,7 @@ import { useGameStore } from './store/useGameStore';
 
 export const App: React.FC = () => {
   const hasEnteredWorld = useGameStore((s) => s.hasEnteredWorld);
+  const photoboothOpen = useGameStore((s) => s.photoboothOpen);
 
   return (
     <div className="relative w-full h-full bg-slate-950 overflow-hidden">
@@ -20,9 +22,10 @@ export const App: React.FC = () => {
         <WelcomeScreen />
       ) : (
         <>
-          <HUD />
-          <MobileJoystick />
+          {!photoboothOpen && <HUD />}
+          {!photoboothOpen && <MobileJoystick />}
           <ProfileWardrobeModal />
+          <PhotoboothModal />
         </>
       )}
 

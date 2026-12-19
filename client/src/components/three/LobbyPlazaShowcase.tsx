@@ -9,6 +9,8 @@ export const LobbyPlazaShowcase: React.FC = () => {
   const { camera, gl } = useThree();
 
   const nickname = useGameStore((s) => s.nickname);
+  const gender = useGameStore((s) => s.gender);
+  const avatarModel = useGameStore((s) => s.avatarModel);
   const avatarColor = useGameStore((s) => s.avatarColor);
   const topStyle = useGameStore((s) => s.topStyle);
   const bottomStyle = useGameStore((s) => s.bottomStyle);
@@ -106,6 +108,8 @@ export const LobbyPlazaShowcase: React.FC = () => {
   const heroPlayer: PlayerData = {
     sessionId: 'lobby-hero',
     name: nickname || 'ChikaMate',
+    gender,
+    avatarModel,
     avatarColor,
     topStyle,
     bottomStyle,

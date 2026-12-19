@@ -3,6 +3,8 @@ import { Schema, MapSchema, type } from '@colyseus/schema';
 export class PlayerState extends Schema {
   @type('string') sessionId: string = '';
   @type('string') name: string = 'ChikaMate';
+  @type('string') gender: string = 'female'; // 'female' | 'male'
+  @type('string') avatarModel: string = 'vrm-female-1'; // 'chibi' | 'vrm-female-1' | 'vrm-female-2' | 'vrm-male-1' | 'vrm-male-2'
   @type('string') avatarColor: string = '#f97316'; // Top primary color
   @type('string') topStyle: string = 'hoodie'; // 'hoodie' | 'varsity' | 'barong' | 'tee'
   @type('string') bottomStyle: string = 'jeans'; // 'jeans' | 'shorts' | 'skirt'

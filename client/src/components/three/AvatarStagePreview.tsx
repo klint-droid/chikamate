@@ -59,6 +59,8 @@ const TurntableStage: React.FC<{
 
 export const AvatarStagePreview: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   const nickname = useGameStore((s) => s.nickname);
+  const gender = useGameStore((s) => s.gender);
+  const avatarModel = useGameStore((s) => s.avatarModel);
   const avatarColor = useGameStore((s) => s.avatarColor);
   const topStyle = useGameStore((s) => s.topStyle);
   const bottomStyle = useGameStore((s) => s.bottomStyle);
@@ -79,6 +81,8 @@ export const AvatarStagePreview: React.FC<{ compact?: boolean }> = ({ compact = 
   const previewPlayer: PlayerData = {
     sessionId: 'preview',
     name: nickname || 'ChikaMate',
+    gender,
+    avatarModel,
     avatarColor,
     topStyle,
     bottomStyle,

@@ -1,6 +1,8 @@
 import { Client, Room } from 'colyseus.js';
 import {
   AccessoryType,
+  AvatarGender,
+  AvatarModelId,
   BottomStyle,
   EmoteType,
   HairStyle,
@@ -73,9 +75,13 @@ export function wakeServer(): Promise<boolean> {
 }
 
 function extractPlayerData(raw: Record<string, unknown>, sessionId: string): PlayerData {
+  const gender: AvatarGender = raw.gender === 'male' ? 'male' : 'female';
+  const defaultModel: AvatarModelId = gender === 'male' ? 'vrm-male-1' : 'vrm-female-1';
   return {
     sessionId,
     name: String(raw.name || 'ChikaMate'),
+    gender,
+    avatarModel: (raw.avatarModel as AvatarModelId) || defaultModel,
     avatarColor: String(raw.avatarColor || '#f97316'),
     topStyle: (raw.topStyle as TopStyle) || 'hoodie',
     bottomStyle: (raw.bottomStyle as BottomStyle) || 'jeans',
@@ -105,6 +111,8 @@ function getProfilePayload() {
   const s = useGameStore.getState();
   return {
     name: s.nickname.trim() || 'ChikaMate',
+    gender: s.gender,
+    avatarModel: s.avatarModel,
     avatarColor: s.avatarColor,
     topStyle: s.topStyle,
     bottomStyle: s.bottomStyle,
@@ -497,6 +505,8 @@ export function sendEmote(emote: EmoteType) {
 
 export function sendProfileUpdate(partial: {
   nickname?: string;
+  gender?: AvatarGender;
+  avatarModel?: AvatarModelId;
   heldProp?: PropType;
   accessory?: AccessoryType;
   avatarColor?: string;

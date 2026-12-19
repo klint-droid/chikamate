@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { CHIKA_EMOTES, PlayerData } from '../../types';
-import { livePositions, networkTargets } from '../../store/useGameStore';
+import { AVATAR_MODELS, CHIKA_EMOTES, PlayerData } from '../../types';
+import { livePositions, networkTargets, useGameStore } from '../../store/useGameStore';
 import { NameplateBillboard } from './NameplateBillboard';
+import { VrmAvatarRenderer, VrmLoadState } from './vrm/VrmAvatarRenderer';
+import { HandheldPropMesh } from './vrm/HandheldPropMesh';
 
 interface AvatarProps {
   player: PlayerData;
@@ -36,6 +38,30 @@ export const Avatar: React.FC<AvatarProps> = ({
   const leftLegRef = useRef<THREE.Group>(null);
   const rightLegRef = useRef<THREE.Group>(null);
   const ringRef = useRef<THREE.Mesh>(null);
+  const liveAnimRef = useRef<'idle' | 'walk' | 'sit'>(player.anim || 'idle');
+  const liveEmoteRef = useRef<string>(previewEmote || '');
+
+  const customVrmUrl = useGameStore((s) => (isLocal || isPreview ? s.customVrmUrl : null));
+
+  const vrmUrl = useMemo(() => {
+    if ((isLocal || isPreview) && customVrmUrl) return customVrmUrl;
+    const preset = AVATAR_MODELS.find((m) => m.id === player.avatarModel);
+    return preset?.kind === 'vrm' && preset.url ? preset.url : null;
+  }, [isLocal, isPreview, customVrmUrl, player.avatarModel]);
+
+  const [vrmState, setVrmState] = useState<VrmLoadState>(vrmUrl ? 'loading' : 'missing');
+
+  useEffect(() => {
+    setVrmState(vrmUrl ? 'loading' : 'missing');
+  }, [vrmUrl]);
+
+  const handleVrmLoadState = useCallback((state: VrmLoadState) => {
+    setVrmState(state);
+  }, []);
+
+  const showVrm = Boolean(vrmUrl) && vrmState === 'ready';
+  const gender = player.gender === 'male' ? 'male' : 'female';
+  const isFemale = gender === 'female';
 
   const [showBubble, setShowBubble] = useState(false);
   const [activeEmoteBubble, setActiveEmoteBubble] = useState<string | null>(null);
@@ -93,7 +119,7 @@ export const Avatar: React.FC<AvatarProps> = ({
   const hairStyle = player.hairStyle || 'short';
 
   useFrame((state, delta) => {
-    if (!rootRef.current || !bodyRef.current) return;
+    if (!rootRef.current) return;
     const t = state.clock.getElapsedTime();
 
     let activeAnim: 'idle' | 'walk' | 'sit' = player.anim || 'idle';
@@ -143,6 +169,19 @@ export const Avatar: React.FC<AvatarProps> = ({
       : Date.now() - player.emoteTs < 3000
       ? player.emote
       : '';
+
+    // Feed 60fps animation/emote state into VrmAvatarRenderer without React re-renders
+    liveAnimRef.current = activeAnim;
+    liveEmoteRef.current = emoteActive;
+
+    if (ringRef.current) {
+      const pulse = player.isSpeaking ? 1.08 + Math.sin(t * 14) * 0.12 : 1;
+      ringRef.current.scale.set(pulse, pulse, 1);
+    }
+
+    // Skip procedural chibi limb animation when VRM anime model is rendered
+    if (!bodyRef.current) return;
+
     const isWalking = activeAnim === 'walk';
     const isSitting = activeAnim === 'sit';
 
@@ -219,15 +258,13 @@ export const Avatar: React.FC<AvatarProps> = ({
         rightArmRef.current.rotation.x = isWalking ? Math.sin(t * 11) * 0.55 : -Math.sin(t * 2) * 0.05;
       }
     }
-
-    if (ringRef.current) {
-      const pulse = player.isSpeaking ? 1.08 + Math.sin(t * 14) * 0.12 : 1;
-      ringRef.current.scale.set(pulse, pulse, 1);
-    }
   });
 
   // Sleeve color differs by topStyle ('varsity' gets cream sleeves, 'tee' gets short sleeves)
   const sleeveColor = topStyle === 'varsity' ? '#f8fafc' : outfitColor;
+  const shoulderX = isFemale ? 0.33 : 0.38;
+  const torsoRadius = isFemale ? 0.255 : 0.295;
+  const torsoScaleY = isFemale ? 0.98 : 1.05;
 
   return (
     <group
@@ -261,7 +298,23 @@ export const Avatar: React.FC<AvatarProps> = ({
         />
       )}
 
-      {/* Main Animated Chibi Body */}
+      {/* Anime VRM Avatar (renders when a .vrm file exists in /models/ or loaded locally) */}
+      {vrmUrl && (
+        <VrmAvatarRenderer
+          url={vrmUrl}
+          gender={gender}
+          anim={isPreview ? previewAnim : player.anim || 'idle'}
+          emote={isPreview ? previewEmote : player.emote || ''}
+          heldProp={player.heldProp}
+          isSpeaking={player.isSpeaking}
+          liveAnimRef={liveAnimRef}
+          liveEmoteRef={liveEmoteRef}
+          onLoadState={handleVrmLoadState}
+        />
+      )}
+
+      {/* Fallback / Classic Procedural Body (gender-styled Chibi when no VRM is loaded) */}
+      {!showVrm && (
       <group ref={bodyRef}>
         {/* Pleated Skirt Option */}
         {bottomStyle === 'skirt' && (
@@ -333,9 +386,9 @@ export const Avatar: React.FC<AvatarProps> = ({
           </mesh>
         </group>
 
-        {/* Torso Base */}
-        <mesh position={[0, 0.78, 0]} castShadow>
-          <capsuleGeometry args={[0.285, 0.34, 12, 18]} />
+        {/* Torso Base (subtle silhouette difference between Female & Male) */}
+        <mesh position={[0, 0.78, 0]} scale={[1, torsoScaleY, isFemale ? 0.92 : 1]} castShadow>
+          <capsuleGeometry args={[torsoRadius, 0.34, 12, 18]} />
           <meshStandardMaterial color={outfitColor} roughness={0.48} />
         </mesh>
 
@@ -400,7 +453,7 @@ export const Avatar: React.FC<AvatarProps> = ({
         )}
 
         {/* Left Arm */}
-        <group ref={leftArmRef} position={[-0.36, 0.96, 0]}>
+        <group ref={leftArmRef} position={[-shoulderX, 0.96, 0]}>
           {topStyle === 'tee' ? (
             <>
               {/* Short Tee Sleeve */}
@@ -427,7 +480,7 @@ export const Avatar: React.FC<AvatarProps> = ({
         </group>
 
         {/* Right Arm + Handheld Chika Prop */}
-        <group ref={rightArmRef} position={[0.36, 0.96, 0]}>
+        <group ref={rightArmRef} position={[shoulderX, 0.96, 0]}>
           {topStyle === 'tee' ? (
             <>
               <mesh position={[0, -0.09, 0]} castShadow>
@@ -450,71 +503,12 @@ export const Avatar: React.FC<AvatarProps> = ({
             <meshStandardMaterial color={skinCol} roughness={0.5} />
           </mesh>
 
-          {/* Boba Milk Tea Prop */}
-          {player.heldProp === 'milktea' && (
-            <group position={[0, -0.38, 0.14]} rotation={[Math.PI / 3, 0, 0]}>
-              <mesh castShadow>
-                <cylinderGeometry args={[0.09, 0.068, 0.24, 14]} />
-                <meshStandardMaterial color="#f3d5b5" roughness={0.25} />
-              </mesh>
-              <mesh position={[0, 0.12, 0]}>
-                <sphereGeometry args={[0.09, 12, 10, 0, Math.PI * 2, 0, Math.PI / 2]} />
-                <meshStandardMaterial color="#ffffff" transparent opacity={0.75} />
-              </mesh>
-              <mesh position={[0.01, 0.21, 0]} rotation={[0, 0, -0.12]}>
-                <cylinderGeometry args={[0.016, 0.016, 0.18, 8]} />
-                <meshStandardMaterial color="#ec4899" />
-              </mesh>
-              <mesh position={[-0.03, -0.08, 0.05]}>
-                <sphereGeometry args={[0.02, 8, 8]} />
-                <meshStandardMaterial color="#1c1917" />
-              </mesh>
-              <mesh position={[0.03, -0.09, 0.05]}>
-                <sphereGeometry args={[0.02, 8, 8]} />
-                <meshStandardMaterial color="#1c1917" />
-              </mesh>
-            </group>
-          )}
-
-          {/* Iced Barako Coffee Prop */}
-          {player.heldProp === 'coffee' && (
-            <group position={[0, -0.38, 0.14]} rotation={[Math.PI / 3, 0, 0]}>
-              <mesh castShadow>
-                <cylinderGeometry args={[0.085, 0.065, 0.22, 14]} />
-                <meshStandardMaterial color="#451a03" roughness={0.3} />
-              </mesh>
-              <mesh position={[0, 0, 0]}>
-                <cylinderGeometry args={[0.088, 0.075, 0.1, 14]} />
-                <meshStandardMaterial color="#d97706" roughness={0.8} />
-              </mesh>
-              <mesh position={[0, 0.12, 0]}>
-                <cylinderGeometry args={[0.09, 0.09, 0.025, 14]} />
-                <meshStandardMaterial color="#f8fafc" />
-              </mesh>
-              <mesh position={[0.02, 0.19, 0]}>
-                <cylinderGeometry args={[0.012, 0.012, 0.15, 8]} />
-                <meshStandardMaterial color="#10b981" />
-              </mesh>
-            </group>
-          )}
-
-          {/* Street Isaw Skewer Prop */}
-          {player.heldProp === 'isaw' && (
-            <group position={[0, -0.38, 0.16]} rotation={[Math.PI / 2.6, 0, 0]}>
-              <mesh>
-                <cylinderGeometry args={[0.01, 0.01, 0.36, 8]} />
-                <meshStandardMaterial color="#fde68a" />
-              </mesh>
-              <mesh position={[0, 0.07, 0]}>
-                <torusGeometry args={[0.04, 0.022, 8, 12]} />
-                <meshStandardMaterial color="#ea580c" roughness={0.5} />
-              </mesh>
-              <mesh position={[0, 0.14, 0]}>
-                <torusGeometry args={[0.038, 0.022, 8, 12]} />
-                <meshStandardMaterial color="#c2410c" roughness={0.5} />
-              </mesh>
-            </group>
-          )}
+          {/* Handheld Chika Prop (shared with VRM renderer) */}
+          <HandheldPropMesh
+            heldProp={player.heldProp}
+            position={[0, -0.38, player.heldProp === 'isaw' ? 0.16 : 0.14]}
+            rotation={[player.heldProp === 'isaw' ? Math.PI / 2.6 : Math.PI / 3, 0, 0]}
+          />
         </group>
 
         {/* Chibi Head */}
@@ -565,6 +559,36 @@ export const Avatar: React.FC<AvatarProps> = ({
             </group>
           )}
 
+          {hairStyle === 'long' && (
+            <>
+              <mesh position={[-0.29, -0.2, -0.04]} castShadow>
+                <capsuleGeometry args={[0.095, 0.5, 8, 12]} />
+                <meshStandardMaterial color={hairCol} roughness={0.75} />
+              </mesh>
+              <mesh position={[0.29, -0.2, -0.04]} castShadow>
+                <capsuleGeometry args={[0.095, 0.5, 8, 12]} />
+                <meshStandardMaterial color={hairCol} roughness={0.75} />
+              </mesh>
+              <mesh position={[0, -0.24, -0.26]} castShadow>
+                <boxGeometry args={[0.56, 0.62, 0.14]} />
+                <meshStandardMaterial color={hairCol} roughness={0.75} />
+              </mesh>
+            </>
+          )}
+
+          {hairStyle === 'ponytail' && (
+            <group position={[0, 0.14, -0.34]}>
+              <mesh rotation={[Math.PI / 2, 0, 0]}>
+                <torusGeometry args={[0.08, 0.025, 8, 16]} />
+                <meshStandardMaterial color={outfitColor} />
+              </mesh>
+              <mesh position={[0, -0.22, -0.08]} rotation={[0.22, 0, 0]} castShadow>
+                <capsuleGeometry args={[0.1, 0.38, 8, 12]} />
+                <meshStandardMaterial color={hairCol} roughness={0.72} />
+              </mesh>
+            </group>
+          )}
+
           {hairStyle === 'bun' && (
             <group position={[0, 0.42, -0.08]}>
               <mesh castShadow>
@@ -578,12 +602,12 @@ export const Avatar: React.FC<AvatarProps> = ({
             </group>
           )}
 
-          {/* Eyes */}
-          <mesh position={[-0.11, 0.02, 0.31]}>
+          {/* Eyes (Gender-styled Anime Lashes vs Defined Brows) */}
+          <mesh position={[-0.11, 0.02, 0.31]} scale={isFemale ? [1.08, 1.18, 1] : [1, 0.96, 1]}>
             <sphereGeometry args={[0.038, 12, 12]} />
             <meshStandardMaterial color="#0f172a" roughness={0.2} />
           </mesh>
-          <mesh position={[0.11, 0.02, 0.31]}>
+          <mesh position={[0.11, 0.02, 0.31]} scale={isFemale ? [1.08, 1.18, 1] : [1, 0.96, 1]}>
             <sphereGeometry args={[0.038, 12, 12]} />
             <meshStandardMaterial color="#0f172a" roughness={0.2} />
           </mesh>
@@ -596,14 +620,40 @@ export const Avatar: React.FC<AvatarProps> = ({
             <meshBasicMaterial color="#ffffff" />
           </mesh>
 
+          {isFemale ? (
+            <>
+              {/* Subtle Anime Eyelashes */}
+              <mesh position={[-0.145, 0.048, 0.32]} rotation={[0, 0, -0.35]}>
+                <boxGeometry args={[0.035, 0.01, 0.01]} />
+                <meshBasicMaterial color="#0f172a" />
+              </mesh>
+              <mesh position={[0.145, 0.048, 0.32]} rotation={[0, 0, 0.35]}>
+                <boxGeometry args={[0.035, 0.01, 0.01]} />
+                <meshBasicMaterial color="#0f172a" />
+              </mesh>
+            </>
+          ) : (
+            <>
+              {/* Defined Male Anime Eyebrows */}
+              <mesh position={[-0.11, 0.088, 0.322]} rotation={[0, 0, -0.08]}>
+                <boxGeometry args={[0.095, 0.018, 0.015]} />
+                <meshBasicMaterial color={hairCol} />
+              </mesh>
+              <mesh position={[0.11, 0.088, 0.322]} rotation={[0, 0, 0.08]}>
+                <boxGeometry args={[0.095, 0.018, 0.015]} />
+                <meshBasicMaterial color={hairCol} />
+              </mesh>
+            </>
+          )}
+
           {/* Rosy Blush */}
           <mesh position={[-0.18, -0.05, 0.28]}>
             <sphereGeometry args={[0.04, 10, 10]} />
-            <meshBasicMaterial color="#fb7185" transparent opacity={0.55} />
+            <meshBasicMaterial color="#fb7185" transparent opacity={isFemale ? 0.58 : 0.22} />
           </mesh>
           <mesh position={[0.18, -0.05, 0.28]}>
             <sphereGeometry args={[0.04, 10, 10]} />
-            <meshBasicMaterial color="#fb7185" transparent opacity={0.55} />
+            <meshBasicMaterial color="#fb7185" transparent opacity={isFemale ? 0.58 : 0.22} />
           </mesh>
 
           {/* Mouth */}
@@ -720,6 +770,7 @@ export const Avatar: React.FC<AvatarProps> = ({
           )}
         </group>
       </group>
+      )}
     </group>
   );
 };

@@ -5,11 +5,14 @@ import {
   CHIKA_EMOTES,
   OBSTACLES_BY_THEME,
   PLAZA_PORTALS,
+  PLAZA_SPOTS,
+  PlazaSpotDefinition,
   PortalDefinition,
   SEATS_BY_THEME,
   SeatDefinition,
   THEME_META,
 } from '../../types';
+import { triggerPlazaSpot } from '../../utils/plazaActions';
 import {
   sendEmote,
   sendMove,
@@ -122,7 +125,7 @@ export const LocalPlayerController: React.FC = () => {
         return;
       }
 
-      // [E] Interact: Sit / Stand / Open Storefront Portal
+      // [E] Interact: Sit / Stand / Open Storefront Portal / Side Avenue Shop & Photobooth
       if (e.code === 'KeyE') {
         const state = useGameStore.getState();
         const me = state.players[state.sessionId];
@@ -137,6 +140,10 @@ export const LocalPlayerController: React.FC = () => {
         }
         if (state.nearbyPortal) {
           state.openRoomModal('browse', state.nearbyPortal.theme);
+          return;
+        }
+        if (state.nearbySpot) {
+          triggerPlazaSpot(state.nearbySpot);
           return;
         }
       }
@@ -224,7 +231,7 @@ export const LocalPlayerController: React.FC = () => {
     let inputX = 0;
     let inputZ = 0;
 
-    if (!store.roomModalOpen && !store.profileModalOpen) {
+    if (!store.roomModalOpen && !store.profileModalOpen && !store.photoboothOpen) {
       if (keys['KeyW'] || keys['ArrowUp']) inputZ -= 1;
       if (keys['KeyS'] || keys['ArrowDown']) inputZ += 1;
       if (keys['KeyA'] || keys['ArrowLeft']) inputX -= 1;
@@ -371,6 +378,23 @@ export const LocalPlayerController: React.FC = () => {
 
       if (store.nearbyPortal?.id !== closestPortal?.id) {
         store.setNearbyPortal(closestPortal);
+      }
+
+      // Check Plaza interactive spots (Café, Boutique, Study Pavilion, Photobooth, Snack Cart, Busking, Notice Board)
+      let closestSpot: PlazaSpotDefinition | null = null;
+      if (theme === 'plaza') {
+        let bestSpotDist = 3.2;
+        for (const sp of PLAZA_SPOTS) {
+          const d = Math.hypot(posRef.current.x - sp.x, posRef.current.z - sp.z);
+          if (d < bestSpotDist) {
+            bestSpotDist = d;
+            closestSpot = sp;
+          }
+        }
+      }
+
+      if (store.nearbySpot?.id !== closestSpot?.id) {
+        store.setNearbySpot(closestSpot);
       }
     }
 

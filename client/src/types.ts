@@ -1,14 +1,35 @@
 export type RoomTheme = 'plaza' | 'kapihan' | 'tambayan' | 'bonfire';
+export type AvatarGender = 'female' | 'male';
+export type AvatarModelId =
+  | 'chibi'
+  | 'vrm-female-1'
+  | 'vrm-female-2'
+  | 'vrm-male-1'
+  | 'vrm-male-2';
 export type TopStyle = 'hoodie' | 'varsity' | 'barong' | 'tee';
 export type BottomStyle = 'jeans' | 'shorts' | 'skirt';
-export type HairStyle = 'short' | 'bob' | 'spiky' | 'bun';
+export type HairStyle = 'short' | 'bob' | 'spiky' | 'bun' | 'long' | 'ponytail';
 export type AccessoryType = 'none' | 'cap' | 'glasses' | 'headset' | 'flower' | 'crown';
 export type PropType = 'none' | 'milktea' | 'coffee' | 'isaw';
 export type EmoteType = 'tea' | 'gasp' | 'laugh' | 'sideeye' | 'wave' | 'heart';
 
+export interface AvatarModelPreset {
+  id: AvatarModelId;
+  label: string;
+  subtitle: string;
+  gender: AvatarGender | 'any';
+  kind: 'chibi' | 'vrm';
+  url?: string;
+  fileName?: string;
+  emoji: string;
+  accent: string;
+}
+
 export interface PlayerData {
   sessionId: string;
   name: string;
+  gender: AvatarGender;
+  avatarModel: AvatarModelId;
   avatarColor: string;
   topStyle: TopStyle;
   bottomStyle: BottomStyle;
@@ -53,6 +74,27 @@ export interface PortalDefinition {
   z: number;
 }
 
+export type PlazaSpotKind =
+  | 'cafe'
+  | 'boutique'
+  | 'photobooth'
+  | 'study'
+  | 'snacks'
+  | 'music'
+  | 'board';
+
+export interface PlazaSpotDefinition {
+  id: string;
+  kind: PlazaSpotKind;
+  title: string;
+  subtitle: string;
+  actionLabel: string;
+  accent: string;
+  emoji: string;
+  x: number;
+  z: number;
+}
+
 export interface CircleObstacle {
   x: number;
   z: number;
@@ -80,6 +122,67 @@ export interface ChatMessage {
   ts: number;
   isSystem?: boolean;
 }
+
+export const AVATAR_GENDERS: { id: AvatarGender; label: string; emoji: string; desc: string }[] = [
+  { id: 'female', label: 'Female', emoji: '👩', desc: 'Female anime models & silhouette' },
+  { id: 'male', label: 'Male', emoji: '👨', desc: 'Male anime models & silhouette' },
+];
+
+export const AVATAR_MODELS: AvatarModelPreset[] = [
+  {
+    id: 'vrm-female-1',
+    label: 'Sakura',
+    subtitle: 'Anime Female #1',
+    gender: 'female',
+    kind: 'vrm',
+    url: '/models/female-1.vrm',
+    fileName: 'female-1.vrm',
+    emoji: '🌸',
+    accent: '#ec4899',
+  },
+  {
+    id: 'vrm-female-2',
+    label: 'Mika',
+    subtitle: 'Anime Female #2',
+    gender: 'female',
+    kind: 'vrm',
+    url: '/models/female-2.vrm',
+    fileName: 'female-2.vrm',
+    emoji: '🎀',
+    accent: '#a855f7',
+  },
+  {
+    id: 'vrm-male-1',
+    label: 'Kenji',
+    subtitle: 'Anime Male #1',
+    gender: 'male',
+    kind: 'vrm',
+    url: '/models/male-1.vrm',
+    fileName: 'male-1.vrm',
+    emoji: '⚡',
+    accent: '#0ea5e9',
+  },
+  {
+    id: 'vrm-male-2',
+    label: 'Ren',
+    subtitle: 'Anime Male #2',
+    gender: 'male',
+    kind: 'vrm',
+    url: '/models/male-2.vrm',
+    fileName: 'male-2.vrm',
+    emoji: '🔥',
+    accent: '#f97316',
+  },
+  {
+    id: 'chibi',
+    label: 'Classic Chibi',
+    subtitle: 'Custom 3D outfit builder',
+    gender: 'any',
+    kind: 'chibi',
+    emoji: '🧸',
+    accent: '#f59e0b',
+  },
+];
 
 export const AVATAR_COLORS = [
   { name: 'Mango Sunset', hex: '#f97316' },
@@ -125,6 +228,8 @@ export const SKIN_TONES = [
 export const HAIR_STYLES: { id: HairStyle; label: string; emoji: string }[] = [
   { id: 'short', label: 'Classic Cut', emoji: '💇' },
   { id: 'bob', label: 'Long Bob', emoji: '💁‍♀️' },
+  { id: 'long', label: 'Long Flow', emoji: '👩‍🦰' },
+  { id: 'ponytail', label: 'Ponytail', emoji: '🎀' },
   { id: 'spiky', label: 'Spiky Flair', emoji: '⚡' },
   { id: 'bun', label: 'Top Bun', emoji: '🍡' },
 ];
@@ -232,6 +337,86 @@ export const PLAZA_PORTALS: PortalDefinition[] = [
   },
 ];
 
+export const PLAZA_SPOTS: PlazaSpotDefinition[] = [
+  {
+    id: 'spot-cafe',
+    kind: 'cafe',
+    title: 'Boba & Brew Café',
+    subtitle: 'Grab a Milk Tea or Iced Barako',
+    actionLabel: 'Order Drink [E]',
+    accent: '#f59e0b',
+    emoji: '🧋',
+    x: -14.1,
+    z: -1.4,
+  },
+  {
+    id: 'spot-boutique',
+    kind: 'boutique',
+    title: 'Chika Boutique',
+    subtitle: 'Try outfits, hair & accessories',
+    actionLabel: 'Open Closet [E]',
+    accent: '#ec4899',
+    emoji: '👗',
+    x: -14.1,
+    z: 6.2,
+  },
+  {
+    id: 'spot-study',
+    kind: 'study',
+    title: 'Study Pavilion',
+    subtitle: 'Quiet focus desks & warm lamps',
+    actionLabel: 'Grab Coffee [E]',
+    accent: '#10b981',
+    emoji: '📚',
+    x: 13.4,
+    z: -1.2,
+  },
+  {
+    id: 'spot-photobooth',
+    kind: 'photobooth',
+    title: 'ChikaSnap Photobooth',
+    subtitle: 'Take filtered 3D polaroid snaps',
+    actionLabel: 'Take Photo [E]',
+    accent: '#a855f7',
+    emoji: '📸',
+    x: 13.6,
+    z: 6.6,
+  },
+  {
+    id: 'spot-snacks',
+    kind: 'snacks',
+    title: 'Isaw Street Cart',
+    subtitle: 'Hot grilled skewers & street food',
+    actionLabel: 'Grab Isaw [E]',
+    accent: '#fb7185',
+    emoji: '🍢',
+    x: -10.8,
+    z: 11.4,
+  },
+  {
+    id: 'spot-music',
+    kind: 'music',
+    title: 'Open-Mic Corner',
+    subtitle: 'Acoustic busking & jam stage',
+    actionLabel: 'Vibe & Wave [E]',
+    accent: '#38bdf8',
+    emoji: '🎸',
+    x: 10.6,
+    z: 11.6,
+  },
+  {
+    id: 'spot-board',
+    kind: 'board',
+    title: 'Town Notice Board',
+    subtitle: 'Daily icebreaker prompts',
+    actionLabel: 'Flip Topic [E]',
+    accent: '#facc15',
+    emoji: '📌',
+    x: -4.2,
+    z: 12.6,
+  },
+];
+
 function buildCircleSeats(
   prefix: string,
   tableGroup: string,
@@ -270,6 +455,14 @@ export const SEATS_BY_THEME: Record<RoomTheme, SeatDefinition[]> = {
     { id: 'plaza-bench-e2', tableGroup: 'plaza-east-bench', tableLabel: 'East Fountain Bench', x: 5.2, y: 0.16, z: 0.7, rotY: -Math.PI / 2 },
     ...buildCircleSeats('plaza-t1', 'plaza-garden-left', 'Garden Table A', -8.5, 4.5, 1.75, 4, 0.16, Math.PI / 4),
     ...buildCircleSeats('plaza-t2', 'plaza-garden-right', 'Garden Table B', 8.5, 4.5, 1.75, 4, 0.16, Math.PI / 4),
+    // Sidewalk Café Patio Seats (West Avenue)
+    { id: 'cafe-patio-1', tableGroup: 'sidewalk-cafe', tableLabel: 'Sidewalk Café', x: -13.3, y: 0.16, z: -2.4, rotY: -Math.PI / 2 },
+    { id: 'cafe-patio-2', tableGroup: 'sidewalk-cafe', tableLabel: 'Sidewalk Café', x: -13.3, y: 0.16, z: -0.4, rotY: -Math.PI / 2 },
+    // Quiet Study Pavilion Desk Seats (East Avenue)
+    { id: 'study-1', tableGroup: 'study-desk-1', tableLabel: 'Study Desk A', x: 14.3, y: 0.16, z: -2.45, rotY: Math.PI / 2 },
+    { id: 'study-2', tableGroup: 'study-desk-1', tableLabel: 'Study Desk A', x: 14.3, y: 0.16, z: -1.65, rotY: Math.PI / 2 },
+    { id: 'study-3', tableGroup: 'study-desk-2', tableLabel: 'Study Desk B', x: 14.3, y: 0.16, z: -0.35, rotY: Math.PI / 2 },
+    { id: 'study-4', tableGroup: 'study-desk-2', tableLabel: 'Study Desk B', x: 14.3, y: 0.16, z: 0.45, rotY: Math.PI / 2 },
   ],
   kapihan: [
     ...buildCircleSeats('kapi-t1', 'kapi-window', 'Window Table', -4.5, -1.5, 1.7, 4, 0.18, Math.PI / 4),
@@ -295,6 +488,17 @@ export const OBSTACLES_BY_THEME: Record<RoomTheme, CircleObstacle[]> = {
     { x: -11, z: -10.5, radius: 2.1 },
     { x: 0, z: -14.5, radius: 2.3 },
     { x: 11, z: -10.5, radius: 2.1 },
+    // West Avenue: Boba & Brew Café + Chika Boutique
+    { x: -16.8, z: -1.4, radius: 2.2 },
+    { x: -16.8, z: 6.2, radius: 2.2 },
+    // East Avenue: Study Pavilion back & desks + Photobooth
+    { x: 17.6, z: -1.2, radius: 1.5 },
+    { x: 15.65, z: -2.05, radius: 0.75 },
+    { x: 15.65, z: 0.05, radius: 0.75 },
+    { x: 16.3, z: 6.6, radius: 1.65 },
+    // South corners: Isaw Street Cart + Notice Board
+    { x: -12.2, z: 12.2, radius: 1.05 },
+    { x: -4.2, z: 13.6, radius: 0.75 },
   ],
   kapihan: [
     { x: -4.5, z: -1.5, radius: 0.9 },

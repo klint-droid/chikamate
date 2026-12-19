@@ -2,12 +2,15 @@ import { create } from 'zustand';
 import {
   AccessoryType,
   AVATAR_COLORS,
+  AvatarGender,
+  AvatarModelId,
   BOTTOM_COLORS,
   BottomStyle,
   ChatMessage,
   HAIR_COLORS,
   HairStyle,
   PlayerData,
+  PlazaSpotDefinition,
   PortalDefinition,
   PropType,
   RoomTheme,
@@ -45,6 +48,8 @@ export interface LoadingState {
 
 export interface ProfileCustomization {
   nickname: string;
+  gender: AvatarGender;
+  avatarModel: AvatarModelId;
   avatarColor: string;
   topStyle: TopStyle;
   bottomStyle: BottomStyle;
@@ -60,6 +65,8 @@ function hasVisualProfileChanged(prev: PlayerData | undefined, next: PlayerData)
   if (!prev) return true;
   return (
     prev.name !== next.name ||
+    prev.gender !== next.gender ||
+    prev.avatarModel !== next.avatarModel ||
     prev.avatarColor !== next.avatarColor ||
     prev.topStyle !== next.topStyle ||
     prev.bottomStyle !== next.bottomStyle ||
@@ -87,6 +94,9 @@ interface GameStoreState extends ProfileCustomization {
   hasEnteredWorld: boolean;
   lobbyClosetOpen: boolean;
   lobbyPreviewPose: { anim: 'idle' | 'walk'; emote: string };
+  // Local-only preview override when testing a user-selected .vrm file from disk
+  customVrmUrl: string | null;
+  customVrmName: string | null;
 
   // Connection & active Colyseus room
   isConnecting: boolean;
@@ -112,10 +122,12 @@ interface GameStoreState extends ProfileCustomization {
   // Interactive proximity prompts & modals
   nearbySeat: SeatDefinition | null;
   nearbyPortal: PortalDefinition | null;
+  nearbySpot: PlazaSpotDefinition | null;
   roomModalOpen: boolean;
   roomModalInitialTab: 'browse' | 'create' | 'code';
   roomModalPresetTheme: 'kapihan' | 'tambayan' | 'bonfire' | null;
   profileModalOpen: boolean;
+  photoboothOpen: boolean;
 
   // Touch / Virtual Joystick input (-1..1)
   joystick: { x: number; y: number };
@@ -137,6 +149,7 @@ interface GameStoreState extends ProfileCustomization {
   resetOnboarding: () => void;
   setLobbyClosetOpen: (open: boolean) => void;
   setLobbyPreviewPose: (anim: 'idle' | 'walk', emote?: string) => void;
+  setCustomVrm: (url: string | null, name?: string | null) => void;
   setConnecting: (connecting: boolean, error?: string | null) => void;
   setRoomMeta: (meta: {
     sessionId?: string;
@@ -158,12 +171,14 @@ interface GameStoreState extends ProfileCustomization {
   clearMessages: () => void;
   setNearbySeat: (seat: SeatDefinition | null) => void;
   setNearbyPortal: (portal: PortalDefinition | null) => void;
+  setNearbySpot: (spot: PlazaSpotDefinition | null) => void;
   openRoomModal: (
     tab?: 'browse' | 'create' | 'code',
     presetTheme?: 'kapihan' | 'tambayan' | 'bonfire' | null
   ) => void;
   closeRoomModal: () => void;
   setProfileModalOpen: (open: boolean) => void;
+  setPhotoboothOpen: (open: boolean) => void;
   setJoystick: (x: number, y: number) => void;
   beginLoading: (meta: { title: string; subtitle: string; theme: RoomTheme }) => void;
   setLoadingStage: (
@@ -189,12 +204,14 @@ function loadSavedProfile(): ProfileCustomization {
   if (typeof window === 'undefined') {
     return {
       nickname: '',
+      gender: 'female',
+      avatarModel: 'vrm-female-1',
       avatarColor: AVATAR_COLORS[0].hex,
       topStyle: 'hoodie',
       bottomStyle: 'jeans',
       bottomColor: BOTTOM_COLORS[0].hex,
       skinTone: SKIN_TONES[1].hex,
-      hairStyle: 'short',
+      hairStyle: 'bob',
       hairColor: HAIR_COLORS[0].hex,
       accessory: 'none',
       heldProp: 'milktea',
@@ -204,14 +221,18 @@ function loadSavedProfile(): ProfileCustomization {
     const raw = localStorage.getItem('chikamate_profile_v2');
     if (raw) {
       const parsed = JSON.parse(raw);
+      const gender: AvatarGender = parsed.gender === 'male' ? 'male' : 'female';
+      const defaultModel: AvatarModelId = gender === 'male' ? 'vrm-male-1' : 'vrm-female-1';
       return {
         nickname: parsed.nickname || localStorage.getItem('chikamate_name') || '',
+        gender,
+        avatarModel: parsed.avatarModel || defaultModel,
         avatarColor: parsed.avatarColor || AVATAR_COLORS[0].hex,
         topStyle: parsed.topStyle || 'hoodie',
         bottomStyle: parsed.bottomStyle || 'jeans',
         bottomColor: parsed.bottomColor || BOTTOM_COLORS[0].hex,
         skinTone: parsed.skinTone || SKIN_TONES[1].hex,
-        hairStyle: parsed.hairStyle || 'short',
+        hairStyle: parsed.hairStyle || (gender === 'male' ? 'short' : 'bob'),
         hairColor: parsed.hairColor || HAIR_COLORS[0].hex,
         accessory: parsed.accessory || 'none',
         heldProp: parsed.heldProp || 'milktea',
@@ -222,12 +243,14 @@ function loadSavedProfile(): ProfileCustomization {
   }
   return {
     nickname: localStorage.getItem('chikamate_name') || '',
+    gender: 'female',
+    avatarModel: 'vrm-female-1',
     avatarColor: localStorage.getItem('chikamate_color') || AVATAR_COLORS[0].hex,
     topStyle: 'hoodie',
     bottomStyle: 'jeans',
     bottomColor: BOTTOM_COLORS[0].hex,
     skinTone: SKIN_TONES[1].hex,
-    hairStyle: 'short',
+    hairStyle: 'bob',
     hairColor: HAIR_COLORS[0].hex,
     accessory: 'none',
     heldProp: 'milktea',
@@ -245,6 +268,8 @@ export const useGameStore = create<GameStoreState>((set) => ({
   hasEnteredWorld: false,
   lobbyClosetOpen: false,
   lobbyPreviewPose: { anim: 'idle', emote: '' },
+  customVrmUrl: null,
+  customVrmName: null,
 
   isConnecting: false,
   connectionError: null,
@@ -265,10 +290,12 @@ export const useGameStore = create<GameStoreState>((set) => ({
 
   nearbySeat: null,
   nearbyPortal: null,
+  nearbySpot: null,
   roomModalOpen: false,
   roomModalInitialTab: 'browse',
   roomModalPresetTheme: null,
   profileModalOpen: false,
+  photoboothOpen: false,
 
   joystick: { x: 0, y: 0 },
 
@@ -298,6 +325,8 @@ export const useGameStore = create<GameStoreState>((set) => ({
       if (typeof window !== 'undefined') {
         const toSave: ProfileCustomization = {
           nickname: updated.nickname,
+          gender: updated.gender,
+          avatarModel: updated.avatarModel,
           avatarColor: updated.avatarColor,
           topStyle: updated.topStyle,
           bottomStyle: updated.bottomStyle,
@@ -331,6 +360,14 @@ export const useGameStore = create<GameStoreState>((set) => ({
 
   setLobbyPreviewPose: (anim, emote = '') =>
     set({ lobbyPreviewPose: { anim, emote } }),
+
+  setCustomVrm: (url, name = null) =>
+    set((state) => {
+      if (state.customVrmUrl && state.customVrmUrl.startsWith('blob:') && state.customVrmUrl !== url) {
+        URL.revokeObjectURL(state.customVrmUrl);
+      }
+      return { customVrmUrl: url, customVrmName: url ? name || 'Custom VRM' : null };
+    }),
 
   setConnecting: (isConnecting, error = null) =>
     set({ isConnecting, connectionError: error }),
@@ -390,7 +427,7 @@ export const useGameStore = create<GameStoreState>((set) => ({
   resetRoomPlayers: () => {
     Object.keys(livePositions).forEach((k) => delete livePositions[k]);
     Object.keys(networkTargets).forEach((k) => delete networkTargets[k]);
-    set({ players: {}, nearbySeat: null, nearbyPortal: null });
+    set({ players: {}, nearbySeat: null, nearbyPortal: null, nearbySpot: null });
   },
 
   addMessage: (msg) =>
@@ -402,11 +439,13 @@ export const useGameStore = create<GameStoreState>((set) => ({
 
   setNearbySeat: (nearbySeat) => set({ nearbySeat }),
   setNearbyPortal: (nearbyPortal) => set({ nearbyPortal }),
+  setNearbySpot: (nearbySpot) => set({ nearbySpot }),
 
   openRoomModal: (tab = 'browse', presetTheme = null) =>
     set({
       roomModalOpen: true,
       profileModalOpen: false,
+      photoboothOpen: false,
       roomModalInitialTab: tab,
       roomModalPresetTheme: presetTheme,
     }),
@@ -417,6 +456,14 @@ export const useGameStore = create<GameStoreState>((set) => ({
     set((state) => ({
       profileModalOpen,
       roomModalOpen: profileModalOpen ? false : state.roomModalOpen,
+      photoboothOpen: profileModalOpen ? false : state.photoboothOpen,
+    })),
+
+  setPhotoboothOpen: (photoboothOpen) =>
+    set((state) => ({
+      photoboothOpen,
+      roomModalOpen: photoboothOpen ? false : state.roomModalOpen,
+      profileModalOpen: photoboothOpen ? false : state.profileModalOpen,
     })),
 
   setJoystick: (x, y) => set({ joystick: { x, y } }),

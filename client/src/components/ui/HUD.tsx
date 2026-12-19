@@ -35,6 +35,7 @@ import {
   sendUnsit,
 } from '../../network/colyseusClient';
 import { useGameStore } from '../../store/useGameStore';
+import { triggerPlazaSpot } from '../../utils/plazaActions';
 import { MiniRadar } from './MiniRadar';
 
 export const HUD: React.FC = () => {
@@ -53,6 +54,7 @@ export const HUD: React.FC = () => {
   const topicCardFlipper = useGameStore((s) => s.topicCardFlipper);
   const nearbySeat = useGameStore((s) => s.nearbySeat);
   const nearbyPortal = useGameStore((s) => s.nearbyPortal);
+  const nearbySpot = useGameStore((s) => s.nearbySpot);
   const heldProp = useGameStore((s) => s.heldProp);
   const voiceMode = useGameStore((s) => s.voiceMode);
   const micEnabled = useGameStore((s) => s.micEnabled);
@@ -338,7 +340,7 @@ export const HUD: React.FC = () => {
       {/* BOTTOM GAME SOCIAL & ACTION DOCK */}
       <div className="flex flex-col gap-2">
         {/* Contextual Proximity Game Prompt */}
-        {(nearbySeat || nearbyPortal) && (
+        {(nearbySeat || nearbyPortal || nearbySpot) && (
           <div className="self-center pointer-events-auto">
             {nearbySeat ? (
               <button
@@ -355,6 +357,15 @@ export const HUD: React.FC = () => {
                 className="animate-pop-in px-5 py-2 rounded-full bg-gradient-to-r from-amber-400 to-rose-400 text-slate-950 font-black text-xs shadow-2xl border-2 border-white/70 hover:scale-105 transition"
               >
                 🚪 ENTER {nearbyPortal.title.toUpperCase()} [E]
+              </button>
+            ) : nearbySpot ? (
+              <button
+                type="button"
+                onClick={() => triggerPlazaSpot(nearbySpot)}
+                className="animate-pop-in px-5 py-2 rounded-full text-slate-950 font-black text-xs shadow-2xl border-2 border-white/80 hover:scale-105 transition"
+                style={{ backgroundColor: nearbySpot.accent }}
+              >
+                {nearbySpot.emoji} {nearbySpot.title.toUpperCase()} • {nearbySpot.actionLabel.toUpperCase()}
               </button>
             ) : null}
           </div>

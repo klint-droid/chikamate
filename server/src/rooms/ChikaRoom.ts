@@ -11,6 +11,8 @@ export interface JoinOrCreateOptions {
 
   // Player profile options
   name?: string;
+  gender?: string;
+  avatarModel?: string;
   avatarColor?: string;
   topStyle?: string;
   bottomStyle?: string;
@@ -48,6 +50,23 @@ function generateRoomCode(): string {
     code += chars[Math.floor(Math.random() * chars.length)];
   }
   return code;
+}
+
+const VALID_GENDERS = new Set(['female', 'male']);
+const VALID_AVATAR_MODELS = new Set([
+  'chibi',
+  'vrm-female-1',
+  'vrm-female-2',
+  'vrm-male-1',
+  'vrm-male-2',
+]);
+
+function sanitizeGender(input: unknown, fallback = 'female'): string {
+  return typeof input === 'string' && VALID_GENDERS.has(input) ? input : fallback;
+}
+
+function sanitizeAvatarModel(input: unknown, fallback = 'vrm-female-1'): string {
+  return typeof input === 'string' && VALID_AVATAR_MODELS.has(input) ? input : fallback;
 }
 
 function sanitizeText(input: unknown, maxLen: number, fallback = ''): string {
@@ -120,6 +139,11 @@ export class ChikaRoom extends Room<ChikaRoomState> {
     const player = new PlayerState();
     player.sessionId = client.sessionId;
     player.name = sanitizeText(options?.name, 20, `Mate-${client.sessionId.slice(0, 4)}`);
+    player.gender = sanitizeGender(options?.gender, 'female');
+    player.avatarModel = sanitizeAvatarModel(
+      options?.avatarModel,
+      player.gender === 'male' ? 'vrm-male-1' : 'vrm-female-1'
+    );
     player.avatarColor = sanitizeText(options?.avatarColor, 16, '#f97316');
     player.topStyle = sanitizeText(options?.topStyle, 16, 'hoodie');
     player.bottomStyle = sanitizeText(options?.bottomStyle, 16, 'jeans');
@@ -304,6 +328,8 @@ export class ChikaRoom extends Room<ChikaRoomState> {
         client,
         data: {
           name?: string;
+          gender?: string;
+          avatarModel?: string;
           heldProp?: string;
           accessory?: string;
           avatarColor?: string;
@@ -324,6 +350,12 @@ export class ChikaRoom extends Room<ChikaRoomState> {
             this.state.hostName = cleanName;
             this.syncRoomMetadata();
           }
+        }
+        if (typeof data.gender === 'string') {
+          player.gender = sanitizeGender(data.gender, player.gender);
+        }
+        if (typeof data.avatarModel === 'string') {
+          player.avatarModel = sanitizeAvatarModel(data.avatarModel, player.avatarModel);
         }
         if (typeof data.heldProp === 'string') {
           player.heldProp = sanitizeText(data.heldProp, 16, 'none');

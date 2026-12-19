@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { PLAZA_PORTALS, THEME_META } from '../../types';
+import { PLAZA_PORTALS, PLAZA_SPOTS, THEME_META } from '../../types';
 import { livePositions, useGameStore } from '../../store/useGameStore';
 
 export const MiniRadar: React.FC = () => {
@@ -40,7 +40,7 @@ export const MiniRadar: React.FC = () => {
       const range = THEME_META[theme]?.bound || 20;
       const scale = (half - 10) / range;
 
-      // Draw portals in Open Plaza
+      // Draw portals & side avenue landmarks in Open Plaza
       if (theme === 'plaza') {
         for (const p of PLAZA_PORTALS) {
           const px = half + (p.x - me.x) * scale * 0.75;
@@ -49,6 +49,16 @@ export const MiniRadar: React.FC = () => {
             ctx.beginPath();
             ctx.rect(px - 3.5, py - 3.5, 7, 7);
             ctx.fillStyle = p.accent;
+            ctx.fill();
+          }
+        }
+        for (const sp of PLAZA_SPOTS) {
+          const sx = half + (sp.x - me.x) * scale * 0.75;
+          const sy = half + (sp.z - me.z) * scale * 0.75;
+          if (Math.hypot(sx - half, sy - half) < half - 7) {
+            ctx.beginPath();
+            ctx.arc(sx, sy, 2.8, 0, Math.PI * 2);
+            ctx.fillStyle = sp.accent;
             ctx.fill();
           }
         }
